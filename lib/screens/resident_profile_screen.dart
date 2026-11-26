@@ -7,6 +7,7 @@ import '../models/resident_models.dart';
 import '../providers/auth_providers.dart';
 import '../providers/theme_provider.dart';
 import '../services/resident_auth_service.dart';
+import '../services/resident_chat_read_service.dart';
 import '../utils/app_theme.dart';
 import '../widgets/ios_ui.dart';
 import 'resident_account_profile_screen.dart';
@@ -314,6 +315,7 @@ class _ResidentProfileScreenState extends ConsumerState<ResidentProfileScreen> {
       icon: Icons.logout_rounded,
     );
     if (confirm && mounted) {
+      ref.read(residentUnreadCountsProvider.notifier).reset();
       await ref.read(authProvider.notifier).logout();
       if (mounted) {
         Navigator.of(context).popUntil((route) => route.isFirst);

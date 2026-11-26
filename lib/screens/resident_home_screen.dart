@@ -9,6 +9,7 @@ import '../models/resident_models.dart';
 import '../services/realtime_service.dart';
 import '../services/resident_auth_service.dart';
 import '../services/resident_cabinet_service.dart';
+import '../services/resident_chat_read_service.dart';
 import '../services/token_refresh_service.dart';
 import '../utils/app_theme.dart';
 import '../utils/money_format.dart';
@@ -96,6 +97,10 @@ class ResidentHomeScreen extends ConsumerStatefulWidget {
 class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
     with WidgetsBindingObserver {
   StreamSubscription<Map<String, dynamic>>? _wsSub;
+  StreamSubscription<void>? _wsReconnectSub;
+  Timer? _unreadSyncTimer;
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _incidentsSectionKey = GlobalKey();
   int _selectedTab = 0; // 0 = Активные, 1 = Завершённые
   bool _openingReceipt = false;
 
@@ -118,18 +123,89 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
     _loadOwnerProfileStatus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkAndShowAnnouncements(force: true);
+      ref.read(residentUnreadCountsProvider.notifier).fetchAll();
     });
 
     ref.read(tokenRefreshServiceProvider).start();
     ref.read(realtimeServiceProvider).connect();
 
     final realtime = ref.read(realtimeServiceProvider);
-    _wsSub = realtime.messages.listen((msg) {
-      final data = msg['data'] as Map<String, dynamic>?;
-      if (data == null) return;
-      final entityType = data['entity_type'] ?? msg['entity_type'];
-      if (entityType == 'incident') {
-        ref.read(_residentRefreshTrigger.notifier).increment();
+    _wsSub = realtime.messages.listen(_handleWsMessage);
+    _wsReconnectSub = realtime.onReconnect.listen((_) {
+      if (!mounted) return;
+      ref.read(_residentRefreshTrigger.notifier).increment();
+      ref.read(residentUnreadCountsProvider.notifier).fetchAll();
+    });
+
+    // Страховочный фоновый опрос счётчиков на случай обрыва WebSocket
+    // (с защитой от гонок внутри ResidentUnreadCountsNotifier).
+    _unreadSyncTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) {
+        if (mounted) {
+          ref.read(residentUnreadCountsProvider.notifier).fetchAll();
+        }
+      },
+    );
+  }
+
+  int? _parseInt(dynamic v) {
+    if (v == null) return null;
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return int.tryParse(v.toString());
+  }
+
+  void _handleWsMessage(Map<String, dynamic> msg) {
+    final data = msg['data'] as Map<String, dynamic>?;
+    if (data == null) return;
+    final entityType = data['entity_type'] ?? msg['entity_type'];
+    final actionType = data['action_type'] ?? msg['action_type'];
+
+    if (entityType == 'incident') {
+      ref.read(_residentRefreshTrigger.notifier).increment();
+      ref.read(residentUnreadCountsProvider.notifier).fetchAll();
+      return;
+    }
+
+    if (entityType == 'incident_comment' && actionType == 'create') {
+      final entityData =
+          data['entity_data'] as Map<String, dynamic>? ?? data;
+      if (entityData['is_system_message'] == true) return;
+
+      final incidentId =
+          _parseInt(entityData['incident_id']) ?? _parseInt(data['incident_id']);
+      if (incidentId == null || incidentId <= 0) return;
+
+      final senderUserId = _parseInt(entityData['user_id']);
+      final senderResidentId = _parseInt(entityData['resident_id']);
+      final myResidentId = ref.read(residentProfileProvider)?.id;
+
+      final isFromStaff = senderUserId != null;
+      final isFromOtherResident = senderResidentId != null &&
+          (myResidentId == null || senderResidentId != myResidentId);
+
+      if (isFromStaff || isFromOtherResident) {
+        ref
+            .read(residentUnreadCountsProvider.notifier)
+            .handleIncomingComment(incidentId);
+      }
+    }
+  }
+
+  void _scrollToUnreadIncidents() {
+    if (_selectedTab != 0) {
+      setState(() => _selectedTab = 0);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _incidentsSectionKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          alignment: 0.05,
+        );
       }
     });
   }
@@ -138,6 +214,9 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _wsSub?.cancel();
+    _wsReconnectSub?.cancel();
+    _unreadSyncTimer?.cancel();
+    _scrollController.dispose();
     ref.read(tokenRefreshServiceProvider).stop();
     super.dispose();
   }
@@ -148,6 +227,7 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
       ref.read(realtimeServiceProvider).reconnectNow();
       ref.invalidate(residentIncidentsProvider);
       ref.invalidate(residentDebtProvider);
+      ref.read(residentUnreadCountsProvider.notifier).fetchAll();
       _loadProfile();
       _checkAndShowAnnouncements(force: false);
     }
@@ -227,15 +307,33 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
   Future<void> _refreshAll() async {
     ref.invalidate(residentIncidentsProvider);
     ref.invalidate(residentDebtProvider);
-    await _loadProfile();
-    await _loadOwnerProfileStatus();
+    await Future.wait([
+      _loadProfile(),
+      _loadOwnerProfileStatus(),
+      ref.read(residentUnreadCountsProvider.notifier).fetchAll(),
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(residentProfileProvider);
     final incidentsAsync = ref.watch(residentIncidentsProvider);
+    final unreadCounts = ref.watch(residentUnreadCountsProvider);
     final cs = Theme.of(context).colorScheme;
+
+    // Считаем непрочитанные ТОЛЬКО по активным инцидентам (как в приложении УК).
+    final loadedIncidents = incidentsAsync.asData?.value;
+    final Set<int>? activeIds = loadedIncidents
+        ?.where((inc) =>
+            inc.status != IncidentStatus.resolved &&
+            inc.status != IncidentStatus.closed)
+        .map((inc) => inc.id)
+        .toSet();
+    final int totalActiveUnread = activeIds != null
+        ? unreadCounts.entries
+            .where((e) => e.value > 0 && activeIds.contains(e.key))
+            .fold(0, (a, e) => a + e.value)
+        : unreadCounts.values.fold(0, (a, b) => a + b);
 
     return Scaffold(
       appBar: AppBar(
@@ -265,6 +363,51 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
           ],
         ),
         actions: [
+          if (totalActiveUnread > 0) ...[
+            _ResidentUnreadShakeWrapper(
+              child: GestureDetector(
+                key: const Key('resident_appbar_unread_badge'),
+                onTap: _scrollToUnreadIncidents,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.accent(context),
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppTheme.accent(context).withAlpha(115),
+                        blurRadius: 8,
+                        spreadRadius: 0.8,
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.chat_bubble_rounded,
+                        size: 13,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '$totalActiveUnread',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
           Stack(
             clipBehavior: Clip.none,
             children: [
@@ -346,16 +489,25 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
                     inc.status != IncidentStatus.resolved &&
                     inc.status != IncidentStatus.closed)
                 .toList();
+            // Сортируем активные: инциденты с непрочитанными сообщениями наверх (как в УК)
+            active.sort((a, b) {
+              final aUnread = (unreadCounts[a.id] ?? 0) > 0 ? 0 : 1;
+              final bUnread = (unreadCounts[b.id] ?? 0) > 0 ? 0 : 1;
+              return aUnread.compareTo(bUnread);
+            });
             final completed = incidents
                 .where((inc) =>
                     inc.status == IncidentStatus.resolved ||
                     inc.status == IncidentStatus.closed)
                 .toList();
             final visibleList = _selectedTab == 0 ? active : completed;
+            final unreadIncidentsCount =
+                active.where((inc) => (unreadCounts[inc.id] ?? 0) > 0).length;
 
             return RefreshIndicator(
               onRefresh: _refreshAll,
               child: ListView(
+                controller: _scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
                 children: [
@@ -400,7 +552,8 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
 
                   // Нативный iOS Segmented Control вместо старого Material TabBar
                   Padding(
-                    padding: const EdgeInsets.only(top: 6, bottom: 14),
+                    key: _incidentsSectionKey,
+                    padding: const EdgeInsets.only(top: 6, bottom: 10),
                     child: IosSegmentedControl<int>(
                       segments: {
                         0: 'Активные (${active.length})',
@@ -410,6 +563,27 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
                       onChanged: (v) => setState(() => _selectedTab = v),
                     ),
                   ),
+
+                  if (unreadIncidentsCount > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          GestureDetector(
+                            onTap: _selectedTab == 0
+                                ? null
+                                : () => setState(() => _selectedTab = 0),
+                            child: IosStatusPill(
+                              label: 'Новые чаты: $unreadIncidentsCount',
+                              color: AppTheme.green(context),
+                              icon: Icons.chat_bubble_rounded,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
 
                   if (visibleList.isEmpty)
                     Padding(
@@ -431,16 +605,29 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
                     )
                   else
                     for (final inc in visibleList)
-                      _ResidentIncidentCard(
+                      ResidentIncidentCard(
+                        key: ValueKey('resident_incident_card_${inc.id}'),
                         incident: inc,
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ResidentIncidentDetailScreen(
-                              incidentId: inc.id,
+                        unreadChatCount: (inc.status == IncidentStatus.resolved ||
+                                inc.status == IncidentStatus.closed)
+                            ? 0
+                            : (unreadCounts[inc.id] ?? 0),
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ResidentIncidentDetailScreen(
+                                incidentId: inc.id,
+                              ),
                             ),
-                          ),
-                        ),
+                          ).then((_) {
+                            if (mounted) {
+                              ref
+                                  .read(residentUnreadCountsProvider.notifier)
+                                  .fetchAll();
+                            }
+                          });
+                        },
                       ),
                 ],
               ),
@@ -756,18 +943,214 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
   }
 }
 
-class _ResidentIncidentCard extends StatelessWidget {
+/// Shake-обёртка для кнопки/бейджа при наличии непрочитанных сообщений
+/// (точная копия `_UnreadShakeWrapper` из приложения УК).
+class _ResidentUnreadShakeWrapper extends StatefulWidget {
+  final Widget child;
+  const _ResidentUnreadShakeWrapper({required this.child});
+
+  @override
+  State<_ResidentUnreadShakeWrapper> createState() =>
+      _ResidentUnreadShakeWrapperState();
+}
+
+class _ResidentUnreadShakeWrapperState
+    extends State<_ResidentUnreadShakeWrapper>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    );
+    _animation = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0, end: -3.5), weight: 4),
+      TweenSequenceItem(tween: Tween(begin: -3.5, end: 3.5), weight: 4),
+      TweenSequenceItem(tween: Tween(begin: 3.5, end: -2.5), weight: 4),
+      TweenSequenceItem(tween: Tween(begin: -2.5, end: 2.5), weight: 4),
+      TweenSequenceItem(tween: Tween(begin: 2.5, end: 0), weight: 4),
+      TweenSequenceItem(tween: ConstantTween<double>(0.0), weight: 80),
+    ]).animate(CurvedAnimation(parent: _controller, curve: Curves.linear));
+    _controller.repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _animation,
+      builder: (context, child) {
+        return Transform.translate(
+          offset: Offset(_animation.value, 0),
+          child: child,
+        );
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Карточка инцидента жильца с точным подёргиванием, синим пульсирующим
+/// свечением и бейджем непрочитанных сообщений (как в `IncidentCard` УК).
+class ResidentIncidentCard extends StatefulWidget {
   final IncidentResponse incident;
+  final int unreadChatCount;
   final VoidCallback onTap;
 
-  const _ResidentIncidentCard({required this.incident, required this.onTap});
+  const ResidentIncidentCard({
+    super.key,
+    required this.incident,
+    this.unreadChatCount = 0,
+    required this.onTap,
+  });
+
+  @override
+  State<ResidentIncidentCard> createState() => _ResidentIncidentCardState();
+}
+
+class _ResidentIncidentCardState extends State<ResidentIncidentCard>
+    with TickerProviderStateMixin {
+  late AnimationController _unreadPulseController;
+  late Animation<double> _unreadPulseAnimation;
+  late AnimationController _unreadShakeController;
+  late Animation<double> _unreadShakeAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _unreadPulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 950),
+    );
+    _unreadPulseAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _unreadPulseController, curve: Curves.easeInOut),
+    );
+
+    // Единый цикл 1800ms (точная копия IncidentCard приложения УК):
+    // первые ~450ms — чёткое подёргивание, затем пауза ~1350ms.
+    // Не прекращается до момента прочтения (unreadChatCount == 0).
+    _unreadShakeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    );
+    _unreadShakeAnimation = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0, end: -5), weight: 4),
+      TweenSequenceItem(tween: Tween(begin: -5, end: 5), weight: 4),
+      TweenSequenceItem(tween: Tween(begin: 5, end: -3.5), weight: 4),
+      TweenSequenceItem(tween: Tween(begin: -3.5, end: 3.5), weight: 4),
+      TweenSequenceItem(tween: Tween(begin: 3.5, end: -1.5), weight: 4),
+      TweenSequenceItem(tween: Tween(begin: -1.5, end: 0), weight: 4),
+      TweenSequenceItem(tween: ConstantTween<double>(0.0), weight: 76),
+    ]).animate(
+      CurvedAnimation(parent: _unreadShakeController, curve: Curves.linear),
+    );
+
+    _syncAnimations();
+  }
+
+  void _syncAnimations({bool bumpUnreadShake = false}) {
+    if (widget.unreadChatCount > 0) {
+      if (!_unreadPulseController.isAnimating) {
+        _unreadPulseController.repeat(reverse: true);
+      }
+      if (bumpUnreadShake) {
+        _unreadShakeController.reset();
+        _unreadShakeController.repeat();
+      } else if (!_unreadShakeController.isAnimating) {
+        _unreadShakeController.repeat();
+      }
+    } else {
+      if (_unreadPulseController.isAnimating ||
+          _unreadPulseController.value != 0.0) {
+        _unreadPulseController.stop();
+        _unreadPulseController.reset();
+      }
+      if (_unreadShakeController.isAnimating ||
+          _unreadShakeController.value != 0.0) {
+        _unreadShakeController.stop();
+        _unreadShakeController.reset();
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ResidentIncidentCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final gotMoreUnread = widget.unreadChatCount > oldWidget.unreadChatCount;
+    _syncAnimations(bumpUnreadShake: gotMoreUnread);
+  }
+
+  @override
+  void dispose() {
+    _unreadShakeController.dispose();
+    _unreadPulseController.dispose();
+    super.dispose();
+  }
+
+  Widget _buildUnreadBadge(BuildContext context) {
+    final accent = AppTheme.accent(context);
+    return AnimatedBuilder(
+      animation: _unreadShakeAnimation,
+      builder: (context, child) {
+        return Transform.translate(
+          offset: Offset(_unreadShakeAnimation.value * 0.5, 0),
+          child: child,
+        );
+      },
+      child: Container(
+        key: ValueKey('resident_incident_unread_badge_${widget.incident.id}'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: accent,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(
+              color: accent.withAlpha(105),
+              blurRadius: 7,
+              spreadRadius: 0.8,
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.chat_bubble_rounded,
+              size: 11,
+              color: Colors.white,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              '${widget.unreadChatCount}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final incident = widget.incident;
     final isResolved = incident.status == IncidentStatus.resolved ||
         incident.status == IncidentStatus.closed;
     final isScheduled = incident.isScheduledLocal;
+    final hasUnread = widget.unreadChatCount > 0;
 
     final Color statusColor;
     final String statusText;
@@ -782,21 +1165,30 @@ class _ResidentIncidentCard extends StatelessWidget {
       statusText = 'Активен';
     }
 
-    return IosGlassCard(
-      margin: const EdgeInsets.only(bottom: 10),
-      onTap: onTap,
+    final Widget cardWidget = IosGlassCard(
+      margin: hasUnread ? EdgeInsets.zero : const EdgeInsets.only(bottom: 10),
+      onTap: widget.onTap,
       padding: const EdgeInsets.all(15),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              IosStatusPill(
-                label: statusText,
-                color: statusColor,
-                showDot: !isResolved && !isScheduled,
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 5,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    IosStatusPill(
+                      label: statusText,
+                      color: statusColor,
+                      showDot: !isResolved && !isScheduled,
+                    ),
+                    if (hasUnread) _buildUnreadBadge(context),
+                  ],
+                ),
               ),
-              const Spacer(),
               if (incident.createdAt != null)
                 Text(
                   _formatDate(incident.createdAt!),
@@ -864,6 +1256,50 @@ class _ResidentIncidentCard extends StatelessWidget {
         ],
       ),
     );
+
+    if (hasUnread) {
+      final glowColor = AppTheme.accent(context);
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: AnimatedBuilder(
+          animation: _unreadShakeAnimation,
+          builder: (context, child) {
+            return Transform.translate(
+              offset: Offset(_unreadShakeAnimation.value, 0),
+              child: child,
+            );
+          },
+          child: AnimatedBuilder(
+            animation: _unreadPulseAnimation,
+            builder: (context, child) {
+              final v = _unreadPulseAnimation.value;
+              return Container(
+                margin: const EdgeInsets.symmetric(horizontal: 1, vertical: 1),
+                decoration: BoxDecoration(
+                  borderRadius:
+                      BorderRadius.circular(AppTheme.cardCornerRadius + 2),
+                  border: Border.all(
+                    color: glowColor.withAlpha((85 + 160 * v).toInt()),
+                    width: 2.0,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: glowColor.withAlpha((130 * v).toInt()),
+                      blurRadius: 8 + (10 * v),
+                      spreadRadius: 2.0 * v,
+                    ),
+                  ],
+                ),
+                child: child,
+              );
+            },
+            child: cardWidget,
+          ),
+        ),
+      );
+    }
+
+    return cardWidget;
   }
 
   String _formatDate(String isoDate) {

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/base_api_service.dart';
 import '../services/realtime_service.dart';
+import '../services/resident_chat_read_service.dart';
 import '../utils/app_theme.dart';
 import 'ios_ui.dart';
 
@@ -60,7 +61,14 @@ class _ResidentChatCardState extends ConsumerState<ResidentChatCard> {
       if (data != null &&
           data['entity_type'] == 'incident_comment' &&
           data['action_type'] == 'create') {
-        _silentRefresh();
+        final entityData = data['entity_data'] as Map<String, dynamic>?;
+        final rawIncId = entityData?['incident_id'] ?? data['incident_id'];
+        final msgIncId = rawIncId is int
+            ? rawIncId
+            : int.tryParse(rawIncId?.toString() ?? '');
+        if (msgIncId == null || msgIncId == widget.incidentId) {
+          _silentRefresh();
+        }
       }
     }
   }
@@ -104,8 +112,12 @@ class _ResidentChatCardState extends ConsumerState<ResidentChatCard> {
       final newComments =
           data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
       if (newComments.length != _comments.length && mounted) {
+        final grew = newComments.length > _comments.length;
         setState(() => _comments = newComments);
         _scrollToBottom();
+        if (grew) {
+          ref.read(residentUnreadCountsProvider.notifier).markAsRead(widget.incidentId);
+        }
       }
     } catch (_) {}
   }

@@ -8,6 +8,7 @@ import '../models/incident_models.dart';
 import '../providers/incident_providers.dart';
 import '../services/realtime_service.dart';
 import '../services/resident_auth_service.dart';
+import '../services/resident_chat_read_service.dart';
 import '../utils/app_theme.dart';
 import '../utils/constants.dart';
 import '../widgets/incident_detail/incident_description_card.dart';
@@ -32,10 +33,17 @@ class _ResidentIncidentDetailScreenState
   String? _error;
   List<Map<String, dynamic>> _photos = [];
   StreamSubscription<Map<String, dynamic>>? _incidentWsSub;
+  late final ResidentUnreadCountsNotifier _unreadNotifier;
 
   @override
   void initState() {
     super.initState();
+    _unreadNotifier = ref.read(residentUnreadCountsProvider.notifier);
+    // Помечаем чат как прочитанный сразу при входе в инцидент и держим
+    // открытым на время просмотра (как в приложении УК).
+    Future.microtask(() {
+      _unreadNotifier.enterIncident(widget.incidentId);
+    });
     _loadIncident();
     _listenIncidentWS();
 
@@ -101,6 +109,7 @@ class _ResidentIncidentDetailScreenState
 
   @override
   void dispose() {
+    _unreadNotifier.leaveIncident(widget.incidentId);
     _incidentWsSub?.cancel();
     super.dispose();
   }
