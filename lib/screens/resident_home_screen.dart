@@ -1,13 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'dart:async';
-import '../services/resident_auth_service.dart';
-import '../services/realtime_service.dart';
-import '../services/token_refresh_service.dart';
-import '../models/resident_models.dart';
+
 import '../models/incident_models.dart';
+import '../models/resident_models.dart';
+import '../services/realtime_service.dart';
+import '../services/resident_auth_service.dart';
+import '../services/resident_cabinet_service.dart';
+import '../services/token_refresh_service.dart';
 import '../utils/app_theme.dart';
+import '../utils/money_format.dart';
+import '../widgets/ios_ui.dart';
 import '../widgets/receipt_view.dart';
+import 'fullscreen_announcement_screen.dart';
+import 'resident_account_profile_screen.dart';
+import 'resident_announcements_list_screen.dart';
 import 'resident_debt_screen.dart';
 import 'resident_incident_detail_screen.dart';
 import 'resident_profile_screen.dart';
@@ -19,7 +27,8 @@ class ResidentProfileNotifier extends Notifier<ResidentResponse?> {
   void set(ResidentResponse? value) => state = value;
 }
 
-final residentProfileProvider = NotifierProvider<ResidentProfileNotifier, ResidentResponse?>(
+final residentProfileProvider =
+    NotifierProvider<ResidentProfileNotifier, ResidentResponse?>(
   ResidentProfileNotifier.new,
 );
 
@@ -35,9 +44,8 @@ final _residentRefreshTrigger = NotifierProvider<_ResidentRefreshNotifier, int>(
 );
 
 /// Провайдер для загрузки инцидентов жильца.
-/// Бекенд возвращает все инциденты (активные + завершённые),
-/// фильтрация по статусу происходит на стороне UI (табы).
-final residentIncidentsProvider = FutureProvider<List<IncidentResponse>>((ref) async {
+final residentIncidentsProvider =
+    FutureProvider<List<IncidentResponse>>((ref) async {
   ref.watch(_residentRefreshTrigger);
   final authService = ref.watch(residentAuthServiceProvider);
 
@@ -46,39 +54,26 @@ final residentIncidentsProvider = FutureProvider<List<IncidentResponse>>((ref) a
 });
 
 /// Долг жильца. null — лицевой счёт не привязан.
-///
-/// Сумму и историю считает бэкенд тем же кодом, что печатает чек
-/// (`_calc_running_balance`): свой расчёт на клиенте разошёлся бы с
-/// чеком, который жилец получает этой же кнопкой.
 final residentDebtProvider = FutureProvider<ResidentDebt?>((ref) async {
   ref.watch(_residentRefreshTrigger);
   return ref.watch(residentAuthServiceProvider).getMyDebt();
 });
 
 /// Экран жильца: при долге сначала красное предупреждение.
-///
-/// Отдельной обёрткой, а не условием внутри дома: «Мой дом» со своими
-/// табами и подписками на WebSocket не должен знать про долг, а долг —
-/// про инциденты.
 class ResidentGateScreen extends ConsumerStatefulWidget {
   const ResidentGateScreen({super.key});
 
   @override
-  ConsumerState<ResidentGateScreen> createState() =>
-      _ResidentGateScreenState();
+  ConsumerState<ResidentGateScreen> createState() => _ResidentGateScreenState();
 }
 
 class _ResidentGateScreenState extends ConsumerState<ResidentGateScreen> {
-  /// Жилец нажал «Мой дом» — предупреждение больше не показываем до
-  /// перезапуска. Иначе он не смог бы дойти до заявок.
   bool _dismissed = false;
 
   @override
   Widget build(BuildContext context) {
     final debtAsync = ref.watch(residentDebtProvider);
 
-    // Пока долг не загружен — сразу дом: белый экран ожидания хуже,
-    // чем предупреждение, появившееся секундой позже.
     final debt = debtAsync.asData?.value;
     if (_dismissed || debt == null || !debt.hasDebt) {
       return const ResidentHomeScreen();
@@ -98,16 +93,26 @@ class ResidentHomeScreen extends ConsumerStatefulWidget {
 }
 
 class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+    with WidgetsBindingObserver {
   StreamSubscription<Map<String, dynamic>>? _wsSub;
-  late TabController _tabController;
+  int _selectedTab = 0; // 0 = Активные, 1 = Завершённые
+  bool _openingReceipt = false;
+
+  // Координатор срочных объявлений: гарантированный показ на каждом входе/запуске
+  // и при возврате из фона (с анти-спам интервалом 45 секунд).
+  int _activeAnnouncementsCount = 0;
+  bool _announcementDialogOpen = false;
+  DateTime? _lastAnnouncementCheckAt;
+  static const _resumeCooldown = Duration(seconds: 45);
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
     WidgetsBinding.instance.addObserver(this);
     _loadProfile();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAndShowAnnouncements(force: true);
+    });
 
     ref.read(tokenRefreshServiceProvider).start();
     ref.read(realtimeServiceProvider).connect();
@@ -125,7 +130,6 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
 
   @override
   void dispose() {
-    _tabController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _wsSub?.cancel();
     ref.read(tokenRefreshServiceProvider).stop();
@@ -137,7 +141,59 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
     if (state == AppLifecycleState.resumed) {
       ref.read(realtimeServiceProvider).reconnectNow();
       ref.invalidate(residentIncidentsProvider);
+      ref.invalidate(residentDebtProvider);
       _loadProfile();
+      _checkAndShowAnnouncements(force: false);
+    }
+  }
+
+  Future<void> _checkAndShowAnnouncements({required bool force}) async {
+    if (_announcementDialogOpen || !mounted) return;
+    final now = DateTime.now();
+    if (!force &&
+        _lastAnnouncementCheckAt != null &&
+        now.difference(_lastAnnouncementCheckAt!) < _resumeCooldown) {
+      return;
+    }
+    _lastAnnouncementCheckAt = now;
+
+    try {
+      final svc = ref.read(residentCabinetServiceProvider);
+      final feed = await svc.getActiveAnnouncements();
+      if (!mounted) return;
+      setState(() => _activeAnnouncementsCount = feed.totalActiveCount);
+
+      final queue = feed.fullscreenQueue;
+      if (queue.isEmpty || _announcementDialogOpen || !mounted) return;
+
+      _announcementDialogOpen = true;
+      try {
+        await showGeneralDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          barrierColor: Colors.black87,
+          transitionDuration: const Duration(milliseconds: 220),
+          pageBuilder: (ctx, _, _) => FullscreenAnnouncementScreen(
+            items: queue,
+            onAck: (item) => svc.ackAnnouncement(item.id),
+          ),
+        );
+      } finally {
+        _announcementDialogOpen = false;
+        _lastAnnouncementCheckAt = DateTime.now();
+      }
+
+      // Обновляем счётчик колокольчика после ознакомления.
+      if (mounted) {
+        try {
+          final updated = await svc.getActiveAnnouncements();
+          if (mounted) {
+            setState(() => _activeAnnouncementsCount = updated.totalActiveCount);
+          }
+        } catch (_) {}
+      }
+    } catch (_) {
+      // Тихий пропуск при отсутствии сети — не мешаем открытию главного экрана.
     }
   }
 
@@ -149,123 +205,227 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
     } catch (_) {}
   }
 
+  Future<void> _refreshAll() async {
+    ref.invalidate(residentIncidentsProvider);
+    ref.invalidate(residentDebtProvider);
+    await _loadProfile();
+  }
+
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(residentProfileProvider);
     final incidentsAsync = ref.watch(residentIncidentsProvider);
-    final theme = Theme.of(context);
+    final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
+        centerTitle: false,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Мой дом',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            if (profile != null)
+            const Text(
+              'Мой дом',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+            if (profile != null && profile.displayAddress.isNotEmpty)
               Text(
                 profile.displayAddress,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    fontSize: 12,
-                    color: theme.colorScheme.onSurface.withAlpha(180)),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w400,
+                  color: cs.onSurface.withAlpha(145),
+                ),
               ),
           ],
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.person_outline),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const ResidentProfileScreen()),
-            ),
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: const [
-            Tab(text: 'Активные'),
-            Tab(text: 'Завершённые'),
-          ],
-          labelStyle:
-              const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-          unselectedLabelStyle: const TextStyle(fontSize: 14),
-          indicatorColor: AppTheme.primaryBlue,
-          labelColor: AppTheme.primaryBlue,
-          unselectedLabelColor: Colors.grey,
-        ),
-      ),
-      body: incidentsAsync.when(
-        data: (incidents) {
-          final active = incidents
-              .where((inc) =>
-                  inc.status != IncidentStatus.resolved &&
-                  inc.status != IncidentStatus.closed)
-              .toList();
-          final completed = incidents
-              .where((inc) =>
-                  inc.status == IncidentStatus.resolved ||
-                  inc.status == IncidentStatus.closed)
-              .toList();
-
-          return RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(residentIncidentsProvider);
-              ref.invalidate(residentDebtProvider);
-              await _loadProfile();
-            },
-            child: Column(
-              children: [
-                _buildDebtCard(),
-                Expanded(
-                  child: TabBarView(
-              controller: _tabController,
-              children: [
-                _buildList(
-                  active,
-                  theme,
-                  emptyIcon: Icons.check_circle_outline,
-                  emptyIconColor: Colors.green,
-                  emptyMessage: 'Нет активных инцидентов',
-                  emptySubtitle: 'Всё работает в штатном режиме',
-                ),
-                _buildList(
-                  completed,
-                  theme,
-                  emptyIcon: Icons.history,
-                  emptyIconColor: Colors.grey,
-                  emptyMessage: 'Нет завершённых инцидентов',
-                  emptySubtitle: 'Завершённые инциденты появятся здесь',
-                ),
-              ],
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              IosCircleIconButton(
+                icon: Icons.notifications_outlined,
+                iconColor: _activeAnnouncementsCount > 0
+                    ? AppTheme.orange(context)
+                    : null,
+                tooltip: 'Объявления УК',
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ResidentAnnouncementsListScreen(),
+                    ),
+                  );
+                  if (mounted) {
+                    try {
+                      final f = await ref
+                          .read(residentCabinetServiceProvider)
+                          .getActiveAnnouncements();
+                      if (mounted) {
+                        setState(
+                            () => _activeAnnouncementsCount = f.totalActiveCount);
+                      }
+                    } catch (_) {}
+                  }
+                },
+              ),
+              if (_activeAnnouncementsCount > 0)
+                Positioned(
+                  right: -2,
+                  top: -2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: AppTheme.red(context),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '$_activeAnnouncementsCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                 ),
-              ],
+            ],
+          ),
+          const SizedBox(width: 8),
+          IosCircleIconButton(
+            icon: Icons.refresh_rounded,
+            tooltip: 'Обновить',
+            onPressed: _refreshAll,
+          ),
+          const SizedBox(width: 8),
+          IosCircleIconButton(
+            icon: Icons.person_outline_rounded,
+            iconColor: AppTheme.accent(context),
+            tooltip: 'Мой профиль',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const ResidentProfileScreen(),
+              ),
             ),
-          );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => _buildError(err, theme),
+          ),
+          const SizedBox(width: 12),
+        ],
+      ),
+      body: IosAdaptiveBody(
+        maxWidth: 780,
+        child: incidentsAsync.when(
+          data: (incidents) {
+            final active = incidents
+                .where((inc) =>
+                    inc.status != IncidentStatus.resolved &&
+                    inc.status != IncidentStatus.closed)
+                .toList();
+            final completed = incidents
+                .where((inc) =>
+                    inc.status == IncidentStatus.resolved ||
+                    inc.status == IncidentStatus.closed)
+                .toList();
+            final visibleList = _selectedTab == 0 ? active : completed;
+
+            return RefreshIndicator(
+              onRefresh: _refreshAll,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
+                children: [
+                  _buildDebtCard(),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: IosGlassCard(
+                      child: IosNavTile(
+                        icon: Icons.badge_rounded,
+                        iconColor: AppTheme.accent(context),
+                        title: 'Мои данные и документы',
+                        subtitle:
+                            'Профиль лицевого счёта для начислений, справок и ГИС ЖКХ',
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                const ResidentAccountProfileScreen(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // Нативный iOS Segmented Control вместо старого Material TabBar
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 14),
+                    child: IosSegmentedControl<int>(
+                      segments: {
+                        0: 'Активные (${active.length})',
+                        1: 'Завершённые (${completed.length})',
+                      },
+                      selected: _selectedTab,
+                      onChanged: (v) => setState(() => _selectedTab = v),
+                    ),
+                  ),
+
+                  if (visibleList.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 32),
+                      child: IosEmptyState(
+                        icon: _selectedTab == 0
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.history_rounded,
+                        iconColor: _selectedTab == 0
+                            ? AppTheme.green(context)
+                            : cs.onSurface.withAlpha(120),
+                        title: _selectedTab == 0
+                            ? 'Нет активных инцидентов'
+                            : 'Нет завершённых инцидентов',
+                        subtitle: _selectedTab == 0
+                            ? 'Всё работает в штатном режиме'
+                            : 'Завершённые заявки по вашему дому появятся здесь',
+                      ),
+                    )
+                  else
+                    for (final inc in visibleList)
+                      _ResidentIncidentCard(
+                        incident: inc,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ResidentIncidentDetailScreen(
+                              incidentId: inc.id,
+                            ),
+                          ),
+                        ),
+                      ),
+                ],
+              ),
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (err, _) => IosEmptyState(
+            icon: Icons.error_outline_rounded,
+            iconColor: AppTheme.red(context),
+            title: 'Не удалось загрузить данные',
+            subtitle: '$err',
+            action: FilledButton.icon(
+              onPressed: _refreshAll,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Повторить'),
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  /// Сумма с разделителями разрядов: «12 480,50».
-  String _money(double value) {
-    final fixed = value.toStringAsFixed(2);
-    final parts = fixed.split('.');
-    final digits = parts[0];
-    final buffer = StringBuffer();
-    for (var i = 0; i < digits.length; i++) {
-      if (i > 0 && (digits.length - i) % 3 == 0) buffer.write(' ');
-      buffer.write(digits[i]);
-    }
-    return '$buffer,${parts[1]}';
-  }
-
-  /// Карточка долга или переплаты над списком заявок.
-  ///
-  /// Жилец без привязанного счёта и жилец без начислений карточку не
-  /// видят: пустая плашка «0 ₽» только путала бы.
+  /// Карточка баланса (долг / переплата / оплачено) в стиле iOS 27.2.1.
   Widget _buildDebtCard() {
     final debt = ref.watch(residentDebtProvider).asData?.value;
     if (debt == null) return const SizedBox.shrink();
@@ -273,219 +433,261 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
       return const SizedBox.shrink();
     }
 
+    final cs = Theme.of(context).colorScheme;
     final hasDebt = debt.hasDebt;
-    final color = hasDebt ? AppTheme.errorRed : AppTheme.successGreen;
-    final title = hasDebt
+    final hasOver = !hasDebt && debt.overpayment >= 0.01;
+    final statusColor = hasDebt
+        ? AppTheme.red(context)
+        : (hasOver ? AppTheme.systemMint : AppTheme.green(context));
+    final badgeLabel = hasDebt
         ? 'Задолженность'
-        : (debt.overpayment > 0.01 ? 'Переплата' : 'Задолженности нет');
-    final amount = hasDebt
-        ? debt.debt
-        : (debt.overpayment > 0.01 ? debt.overpayment : 0.0);
+        : (hasOver ? 'Переплата' : 'Оплачено');
+    final amount = hasDebt ? debt.debt : (hasOver ? debt.overpayment : 0.0);
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-      decoration: BoxDecoration(
-        color: color.withAlpha(22),
-        border: Border.all(color: color.withAlpha(90)),
-        borderRadius: BorderRadius.circular(12),
-      ),
+    return IosGlassCard(
+      margin: const EdgeInsets.only(bottom: 14),
+      tintColor: statusColor,
+      padding: const EdgeInsets.all(16),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ListTile(
-            leading: Icon(
-              hasDebt ? Icons.warning_amber_rounded : Icons.check_circle,
-              color: color,
-            ),
-            title: Text(
-              '$title${amount > 0.01 ? ': ${_money(amount)} ₽' : ''}',
-              style: TextStyle(
-                  fontWeight: FontWeight.bold, fontSize: 15, color: color),
-            ),
-            subtitle: debt.debtPeriodLabel.isNotEmpty
-                ? Text('за ${debt.debtPeriodLabel}',
-                    style: const TextStyle(fontSize: 12))
-                : (debt.accountNumber != null
-                    ? Text('Лицевой счёт ${debt.accountNumber}',
-                        style: const TextStyle(fontSize: 12))
-                    : null),
+          Row(
+            children: [
+              IosSquircleIcon(
+                icon: hasDebt
+                    ? Icons.warning_amber_rounded
+                    : Icons.check_circle_rounded,
+                color: statusColor,
+                size: 40,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        IosStatusPill(
+                          label: badgeLabel,
+                          color: statusColor,
+                          showDot: hasDebt,
+                        ),
+                        if ((debt.accountNumber ?? '').isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              'Л/С ${debt.accountNumber}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.onSurface.withAlpha(140),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      amount >= 0.01
+                          ? formatRub(amount)
+                          : 'Задолженности нет',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                        color: hasDebt ? statusColor : cs.onSurface,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: debt.history.isEmpty
-                        ? null
-                        : () => _showPaymentHistory(debt),
-                    icon: const Icon(Icons.history, size: 18),
-                    label: const Text('История'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: debt.lastDocId == null
-                        ? null
-                        : () => _openReceipt(debt.lastDocId!),
-                    style: FilledButton.styleFrom(backgroundColor: color),
-                    icon: const Icon(Icons.receipt_long, size: 18),
-                    label: const Text('Чек'),
-                  ),
-                ),
-              ],
+          if (debt.debtPeriodLabel.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'За периоды: ${debt.debtPeriodLabel}',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: cs.onSurface.withAlpha(155),
+              ),
             ),
+          ],
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: debt.history.isEmpty
+                      ? null
+                      : () => _showPaymentHistory(debt),
+                  icon: const Icon(Icons.history_rounded, size: 18),
+                  label: const Text('История'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: (debt.lastDocId == null || _openingReceipt)
+                      ? null
+                      : () => _openReceipt(debt.lastDocId!),
+                  style: FilledButton.styleFrom(backgroundColor: statusColor),
+                  icon: _openingReceipt
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.receipt_long_rounded, size: 18),
+                  label: const Text(
+                    'Чек',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  /// История платежей по периодам. Чек — за любой месяц.
+  /// История платежей по периодам — iOS 27.2.1 modal bottom sheet.
   void _showPaymentHistory(ResidentDebt debt) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.7,
-        builder: (ctx, controller) => ListView.separated(
-          controller: controller,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          itemCount: debt.history.length + 1,
-          separatorBuilder: (_, _) => const Divider(height: 1),
-          itemBuilder: (ctx, index) {
-            if (index == 0) {
-              return const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('История платежей',
-                        style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w600)),
-                    SizedBox(height: 4),
-                    Text(
-                      'Нажмите на месяц, чтобы получить чек за этот период.',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                  ],
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final cs = theme.colorScheme;
+        return Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 640,
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.82,
+            ),
+            child: Container(
+              decoration: BoxDecoration(
+                color: theme.scaffoldBackgroundColor,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(AppTheme.sheetCornerRadius),
                 ),
-              );
-            }
-            final row = debt.history[index - 1];
-            final isDebt = row.isDebt;
-            return ListTile(
-              dense: true,
-              title: Text(row.periodLabel,
-                  style: const TextStyle(fontSize: 14)),
-              subtitle: Text(
-                [
-                  if (row.charged > 0.01) 'начислено ${_money(row.charged)} ₽',
-                  if (row.paid > 0.01) 'оплачено ${_money(row.paid)} ₽',
-                ].join(' • '),
-                style: const TextStyle(fontSize: 11),
+                border: Border(
+                  top: BorderSide(
+                    color: AppTheme.glassBorder(ctx),
+                    width: 0.9,
+                  ),
+                ),
               ),
-              trailing: Row(
+              clipBehavior: Clip.antiAlias,
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    isDebt
-                        ? 'долг ${_money(row.balance)} ₽'
-                        : (row.isOverpayment
-                            ? 'переплата ${_money(row.balance.abs())} ₽'
-                            : 'закрыт'),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: isDebt
-                          ? AppTheme.errorRed
-                          : AppTheme.successGreen,
+                  IosSheetHeader(
+                    title: 'История платежей',
+                    subtitle: 'Нажмите на месяц, чтобы открыть чек',
+                    icon: Icons.history_rounded,
+                    iconColor: AppTheme.accent(ctx),
+                    onClose: () => Navigator.pop(ctx),
+                  ),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                      itemCount: debt.history.length,
+                      itemBuilder: (ctx, index) {
+                        final row = debt.history[index];
+                        final isDebt = row.isDebt;
+                        final pillColor = isDebt
+                            ? AppTheme.red(ctx)
+                            : (row.isOverpayment
+                                ? AppTheme.systemMint
+                                : AppTheme.green(ctx));
+                        final statusLabel = isDebt
+                            ? 'Долг ${formatRub(row.balance)}'
+                            : (row.isOverpayment
+                                ? 'Переплата ${formatRub(row.balance.abs())}'
+                                : 'Закрыт');
+                        final details = [
+                          if (row.charged >= 0.01)
+                            'Начисл.: ${formatRub(row.charged)}',
+                          if (row.paid >= 0.01) 'Оплач.: ${formatRub(row.paid)}',
+                        ].join(' · ');
+
+                        return IosGlassCard(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          onTap: row.docId == null
+                              ? null
+                              : () {
+                                  Navigator.pop(ctx);
+                                  _openReceipt(row.docId!);
+                                },
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            children: [
+                              IosSquircleIcon(
+                                icon: Icons.receipt_long_rounded,
+                                color: pillColor,
+                                size: 36,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      row.periodLabel,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: cs.onSurface,
+                                      ),
+                                    ),
+                                    if (details.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        details,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: cs.onSurface.withAlpha(140),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              IosStatusPill(
+                                label: statusLabel,
+                                color: pillColor,
+                              ),
+                              if (row.docId != null) ...[
+                                const SizedBox(width: 4),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 18,
+                                  color: cs.onSurface.withAlpha(90),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  const Icon(Icons.receipt_long, size: 18),
                 ],
               ),
-              onTap: row.docId == null
-                  ? null
-                  : () {
-                      Navigator.pop(ctx);
-                      _openReceipt(row.docId!);
-                    },
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  /// Чек по документу — тем же виджетом, что печатает касса.
-  Future<void> _openReceipt(int docId) async {
-    try {
-      final data = await ref
-          .read(residentAuthServiceProvider)
-          .getMyReceipt(docId);
-      if (!mounted) return;
-      await ReceiptView.show(context, receiptData: data);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Не удалось получить чек: $e'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
-  }
-
-  Widget _buildList(
-    List<IncidentResponse> incidents,
-    ThemeData theme, {
-    required IconData emptyIcon,
-    required Color emptyIconColor,
-    required String emptyMessage,
-    required String emptySubtitle,
-  }) {
-    if (incidents.isEmpty) {
-      return ListView(
-        children: [
-          const SizedBox(height: 120),
-          Center(
-            child: Column(
-              children: [
-                Icon(emptyIcon, size: 80, color: emptyIconColor.withAlpha(120)),
-                const SizedBox(height: 16),
-                Text(emptyMessage,
-                    style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: theme.colorScheme.onSurface.withAlpha(180))),
-                const SizedBox(height: 8),
-                Text(emptySubtitle,
-                    style: TextStyle(
-                        fontSize: 14,
-                        color: theme.colorScheme.onSurface.withAlpha(120))),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-      itemCount: incidents.length,
-      itemBuilder: (context, index) {
-        final inc = incidents[index];
-        return _ResidentIncidentCard(
-          incident: inc,
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) =>
-                  ResidentIncidentDetailScreen(incidentId: inc.id),
             ),
           ),
         );
@@ -493,29 +695,28 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
     );
   }
 
-  Widget _buildError(Object err, ThemeData theme) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.error_outline, color: AppTheme.errorRed, size: 48),
-            const SizedBox(height: 16),
-            Text('Ошибка загрузки: $err', textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: () => ref.invalidate(residentIncidentsProvider),
-              child: const Text('Повторить'),
-            ),
-          ],
+  /// Открывает единый чек по документу — точно такой же, как у кассира.
+  Future<void> _openReceipt(int docId) async {
+    if (_openingReceipt) return;
+    setState(() => _openingReceipt = true);
+    try {
+      final data =
+          await ref.read(residentAuthServiceProvider).getMyReceipt(docId);
+      if (!mounted) return;
+      setState(() => _openingReceipt = false);
+      await ReceiptView.show(context, receiptData: data);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _openingReceipt = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Не удалось получить чек: $e'),
+          backgroundColor: AppTheme.red(context),
         ),
-      ),
-    );
+      );
+    }
   }
 }
-
-// MARK: - Resident Incident Card
 
 class _ResidentIncidentCard extends StatelessWidget {
   final IncidentResponse incident;
@@ -525,7 +726,7 @@ class _ResidentIncidentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final cs = Theme.of(context).colorScheme;
     final isResolved = incident.status == IncidentStatus.resolved ||
         incident.status == IncidentStatus.closed;
     final isScheduled = incident.isScheduledLocal;
@@ -533,108 +734,96 @@ class _ResidentIncidentCard extends StatelessWidget {
     final Color statusColor;
     final String statusText;
     if (isScheduled) {
-      statusColor = Colors.blueGrey;
-      statusText = 'ЗАПЛАНИРОВАН';
+      statusColor = AppTheme.accent(context);
+      statusText = 'Запланирован';
     } else if (isResolved) {
-      statusColor = Colors.green;
-      statusText = 'ЗАВЕРШЁН';
+      statusColor = AppTheme.green(context);
+      statusText = 'Завершён';
     } else {
-      statusColor = Colors.orange;
-      statusText = 'АКТИВЕН';
+      statusColor = AppTheme.orange(context);
+      statusText = 'Активен';
     }
 
-    // ГВС / Отопление скрыты от жильца
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      elevation: 2,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return IosGlassCard(
+      margin: const EdgeInsets.only(bottom: 10),
+      onTap: onTap,
+      padding: const EdgeInsets.all(15),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              // Header: Status + Date
-              Row(
-                children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: statusColor.withAlpha(40),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      statusText,
-                      style: TextStyle(
-                          color: statusColor,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  const Spacer(),
-                  if (incident.createdAt != null)
-                    Text(
-                      _formatDate(incident.createdAt!),
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: theme.colorScheme.onSurface.withAlpha(140)),
-                    ),
-                ],
+              IosStatusPill(
+                label: statusText,
+                color: statusColor,
+                showDot: !isResolved && !isScheduled,
               ),
-              const SizedBox(height: 10),
-
-              // Title
-              Text(
-                incident.title ?? 'Инцидент №${incident.id}',
-                style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: theme.colorScheme.onSurface),
-              ),
-
-              // Organisation (boiler house address)
-              if (incident.boilerHouse?.address != null) ...[
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Icon(Icons.location_on_outlined,
-                        size: 16,
-                        color: theme.colorScheme.onSurface.withAlpha(140)),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        'Организация: ${incident.boilerHouse!.address}',
-                        style: TextStyle(
-                            fontSize: 13,
-                            color: theme.colorScheme.onSurface.withAlpha(180)),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-
-              // Description preview
-              if (incident.description != null &&
-                  incident.description!.trim().isNotEmpty) ...[
-                const SizedBox(height: 8),
+              const Spacer(),
+              if (incident.createdAt != null)
                 Text(
-                  incident.description!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                  _formatDate(incident.createdAt!),
                   style: TextStyle(
-                      fontSize: 13,
-                      color: theme.colorScheme.onSurface.withAlpha(160)),
+                    fontSize: 12,
+                    color: cs.onSurface.withAlpha(135),
+                  ),
                 ),
-              ],
+              const SizedBox(width: 4),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: cs.onSurface.withAlpha(90),
+              ),
             ],
           ),
-        ),
+          const SizedBox(height: 10),
+          Text(
+            incident.title ?? 'Инцидент №${incident.id}',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.2,
+              color: cs.onSurface,
+            ),
+          ),
+          if (incident.boilerHouse?.address != null) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(
+                  Icons.location_on_outlined,
+                  size: 15,
+                  color: cs.onSurface.withAlpha(135),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    'Организация: ${incident.boilerHouse!.address}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: cs.onSurface.withAlpha(165),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (incident.description != null &&
+              incident.description!.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              incident.description!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13.5,
+                height: 1.35,
+                color: cs.onSurface.withAlpha(155),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -642,8 +831,8 @@ class _ResidentIncidentCard extends StatelessWidget {
   String _formatDate(String isoDate) {
     try {
       final dt = DateTime.parse(isoDate).toLocal();
-      final now = DateTime.now();
-      final diff = now.difference(dt);
+      final diff = DateTime.now().difference(dt);
+      if (diff.inMinutes < 1) return 'только что';
       if (diff.inMinutes < 60) return '${diff.inMinutes} мин назад';
       if (diff.inHours < 24) return '${diff.inHours} ч назад';
       if (diff.inDays < 7) return '${diff.inDays} дн назад';

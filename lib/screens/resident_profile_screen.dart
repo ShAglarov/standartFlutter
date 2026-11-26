@@ -2,17 +2,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../providers/auth_providers.dart';
-import '../services/resident_auth_service.dart';
+
 import '../models/resident_models.dart';
+import '../providers/auth_providers.dart';
+import '../providers/theme_provider.dart';
+import '../services/resident_auth_service.dart';
 import '../utils/app_theme.dart';
+import '../widgets/ios_ui.dart';
+import 'resident_account_profile_screen.dart';
+import 'resident_announcements_list_screen.dart';
 import 'resident_home_screen.dart';
 
 class ResidentProfileScreen extends ConsumerStatefulWidget {
   const ResidentProfileScreen({super.key});
 
   @override
-  ConsumerState<ResidentProfileScreen> createState() => _ResidentProfileScreenState();
+  ConsumerState<ResidentProfileScreen> createState() =>
+      _ResidentProfileScreenState();
 }
 
 class _ResidentProfileScreenState extends ConsumerState<ResidentProfileScreen> {
@@ -29,7 +35,6 @@ class _ResidentProfileScreenState extends ConsumerState<ResidentProfileScreen> {
 
   Future<void> _loadProfile() async {
     try {
-      // Try cached profile first
       final cached = ref.read(residentProfileProvider);
       if (cached != null) {
         setState(() {
@@ -40,7 +45,6 @@ class _ResidentProfileScreenState extends ConsumerState<ResidentProfileScreen> {
 
       final authService = ref.read(residentAuthServiceProvider);
 
-      // Load profile if not cached
       if (_profile == null) {
         final profile = await authService.getMyProfile();
         ref.read(residentProfileProvider.notifier).set(profile);
@@ -52,547 +56,438 @@ class _ResidentProfileScreenState extends ConsumerState<ResidentProfileScreen> {
         }
       }
 
-      // Load management company info
       final mc = await authService.getMyManagementCompany();
       if (mounted) {
-        setState(() {
-          _managementCompany = mc;
-        });
+        setState(() => _managementCompany = mc);
       }
 
-      // Load account info
       final accounts = await authService.getMyAccount();
       if (mounted) {
-        setState(() {
-          _accounts = accounts;
-        });
+        setState(() => _accounts = accounts);
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final accent = AppTheme.accent(context);
+    final currentThemePref = ref.watch(themeControllerProvider);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Мой профиль'),
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _profile == null
-              ? const Center(child: Text('Не удалось загрузить профиль'))
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    children: [
-                      // Avatar
-                      CircleAvatar(
-                        radius: 50,
-                        backgroundColor: AppTheme.primaryBlue.withAlpha(40),
-                        child: Text(
-                          _initials(_profile!.fullName),
-                          style: const TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.primaryBlue,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-
-                      // Name
-                      Text(
-                        _profile!.fullName,
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: theme.colorScheme.onSurface,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '@${_profile!.username}',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: theme.colorScheme.onSurface.withAlpha(140),
-                        ),
-                      ),
-                      const SizedBox(height: 32),
-
-                      // Info cards
-                      _infoCard(theme, Icons.home_outlined, 'Адрес', _profile!.displayAddress),
-                      _infoCard(theme, Icons.email_outlined, 'Email', _profile!.email),
-                      if (_profile!.phoneNumber != null && _profile!.phoneNumber!.isNotEmpty)
-                        _infoCard(theme, Icons.phone_outlined, 'Телефон', _profile!.phoneNumber!),
-
-                      // Management Company section
-                      if (_managementCompany != null) ...[
-                        const SizedBox(height: 28),
-                        _buildManagementCompanySection(theme),
-                      ],
-
-                      // Accounts section
-                      if (_accounts != null && _accounts!.isNotEmpty) ...[
-                        const SizedBox(height: 28),
-                        _buildAccountsSection(theme),
-                      ],
-
-                      const SizedBox(height: 40),
-
-                      // Logout
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            final confirm = await showDialog<bool>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                title: const Text('Выход'),
-                                content: const Text('Вы уверены, что хотите выйти?'),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx, false),
-                                    child: const Text('Отмена'),
+      body: IosAdaptiveBody(
+        maxWidth: 780,
+        child: _isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : _profile == null
+                ? IosEmptyState(
+                    icon: Icons.person_off_outlined,
+                    iconColor: AppTheme.red(context),
+                    title: 'Не удалось загрузить профиль',
+                    action: FilledButton.icon(
+                      onPressed: () {
+                        setState(() => _isLoading = true);
+                        _loadProfile();
+                      },
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Повторить'),
+                    ),
+                  )
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 40),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // ── Hero Avatar & Name ──
+                        IosGlassCard(
+                          padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+                          child: Column(
+                            children: [
+                              Center(
+                                child: Container(
+                                  width: 82,
+                                  height: 82,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        accent,
+                                        AppTheme.systemIndigo,
+                                      ],
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: accent.withAlpha(65),
+                                        blurRadius: 16,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
                                   ),
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx, true),
-                                    child: const Text('Выйти', style: TextStyle(color: Colors.red)),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    _initials(_profile!.fullName),
+                                    style: const TextStyle(
+                                      fontSize: 30,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
                                   ),
-                                ],
+                                ),
                               ),
-                            );
-                            if (confirm == true) {
-                              await ref.read(authProvider.notifier).logout();
-                              if (context.mounted) {
-                                Navigator.of(context).popUntil((route) => route.isFirst);
-                              }
-                            }
-                          },
-                          icon: const Icon(Icons.logout, color: Colors.red),
-                          label: const Text('Выйти', style: TextStyle(color: Colors.red)),
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: Colors.red),
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              const SizedBox(height: 12),
+                              Text(
+                                _profile!.fullName,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.3,
+                                  color: cs.onSurface,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '@${_profile!.username}',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: cs.onSurface.withAlpha(140),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              IosStatusPill(
+                                label: 'Кабинет жильца',
+                                color: accent,
+                                icon: Icons.home_rounded,
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-    );
-  }
 
-  /// Секция «Управляющая компания»
-  Widget _buildManagementCompanySection(ThemeData theme) {
-    final mc = _managementCompany!;
-    final name = mc['name'] as String? ?? '';
-    final phone = mc['phone'] as String? ?? '';
-    final email = mc['email'] as String? ?? '';
-    final address = mc['address'] as String? ?? '';
-    final director = mc['director'] as String? ?? '';
-    final housesCount = mc['houses_count'] as int? ?? 0;
+                        const SizedBox(height: 18),
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Section header
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: AppTheme.primaryBlue.withAlpha(25),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(Icons.business_outlined, color: AppTheme.primaryBlue, size: 20),
-            ),
-            const SizedBox(width: 12),
-            Text(
-              'Управляющая компания',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: theme.colorScheme.onSurface,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
+                        // ── Профиль лицевого счёта и объявления УК ──
+                        IosGroupedSection(
+                          header: 'Лицевой счёт и сообщения',
+                          footer:
+                              'Актуальные данные собственника и документы нужны для корректных начислений, перерасчётов, справок и ГИС ЖКХ.',
+                          dividerIndent: 52,
+                          children: [
+                            IosNavTile(
+                              icon: Icons.badge_rounded,
+                              iconColor: accent,
+                              title: 'Мои данные и документы',
+                              subtitle: 'Анкета собственника, паспорт, ЕГРН, СНИЛС, счётчики',
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      const ResidentAccountProfileScreen(),
+                                ),
+                              ),
+                            ),
+                            IosNavTile(
+                              icon: Icons.notifications_active_rounded,
+                              iconColor: AppTheme.orange(context),
+                              title: 'Объявления от УК',
+                              subtitle: 'Важные сообщения по дому и лицевому счёту',
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      const ResidentAnnouncementsListScreen(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
 
-        // MC name card (highlighted)
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                AppTheme.primaryBlue.withAlpha(20),
-                AppTheme.primaryBlue.withAlpha(8),
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppTheme.primaryBlue.withAlpha(40)),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.domain, size: 22, color: AppTheme.primaryBlue),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Название',
-                      style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(140)),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      name.isNotEmpty ? name : 'Не указано',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: theme.colorScheme.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
+                        const SizedBox(height: 22),
 
-        // Director
-        if (director.isNotEmpty)
-          _infoCard(theme, Icons.person_outline, 'Руководитель', director),
+                        // ── Личные данные ──
+                        IosGroupedSection(
+                          header: 'Личные данные',
+                          footer: 'Нажмите на строку, чтобы скопировать значение.',
+                          dividerIndent: 44,
+                          children: [
+                            if (_profile!.displayAddress.isNotEmpty)
+                              IosDetailRow(
+                                icon: Icons.home_outlined,
+                                iconColor: accent,
+                                label: 'Адрес',
+                                value: _profile!.displayAddress,
+                                onTap: () =>
+                                    _copyToClipboard(_profile!.displayAddress),
+                              ),
+                            if (_profile!.email.isNotEmpty)
+                              IosDetailRow(
+                                icon: Icons.mail_outline_rounded,
+                                iconColor: AppTheme.systemIndigo,
+                                label: 'Email',
+                                value: _profile!.email,
+                                onTap: () => _copyToClipboard(_profile!.email),
+                              ),
+                            if (_profile!.phoneNumber != null &&
+                                _profile!.phoneNumber!.isNotEmpty)
+                              IosDetailRow(
+                                icon: Icons.phone_outlined,
+                                iconColor: AppTheme.green(context),
+                                label: 'Телефон',
+                                value: _profile!.phoneNumber!,
+                                onTap: () =>
+                                    _copyToClipboard(_profile!.phoneNumber!),
+                              ),
+                          ],
+                        ),
 
-        // Phone (tappable → call dialog)
-        if (phone.isNotEmpty)
-          _phoneCard(theme, phone),
+                        const SizedBox(height: 22),
 
-        // Email
-        if (email.isNotEmpty)
-          _infoCard(theme, Icons.email_outlined, 'Email УК', email),
+                        // ── Оформление (переключатель темы как в teploservice_flutter) ──
+                        const IosSectionHeader('Оформление'),
+                        IosGlassCard(
+                          padding: const EdgeInsets.all(12),
+                          child: IosSegmentedControl<ThemePreference>(
+                            segments: const {
+                              ThemePreference.system: 'Авто',
+                              ThemePreference.light: 'Светлая',
+                              ThemePreference.dark: 'Тёмная',
+                            },
+                            selected: currentThemePref,
+                            onChanged: (pref) => ref
+                                .read(themeControllerProvider.notifier)
+                                .setTheme(pref),
+                          ),
+                        ),
 
-        // Address
-        if (address.isNotEmpty)
-          _infoCard(theme, Icons.location_on_outlined, 'Адрес УК', address),
+                        // ── Лицевые счета ──
+                        if (_accounts != null && _accounts!.isNotEmpty) ...[
+                          const SizedBox(height: 22),
+                          const IosSectionHeader('Лицевой счёт'),
+                          for (final acc in _accounts!) ...[
+                            _buildAccountCard(acc),
+                            const SizedBox(height: 10),
+                          ],
+                        ],
 
-        // Houses count stat
-        const SizedBox(height: 8),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: theme.colorScheme.onSurface.withAlpha(30)),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: AppTheme.primaryBlue.withAlpha(25),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Center(
-                  child: Text(
-                    '$housesCount',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.primaryBlue,
+                        // ── Управляющая компания ──
+                        if (_managementCompany != null) ...[
+                          const SizedBox(height: 14),
+                          _buildManagementCompanySection(),
+                        ],
+
+                        const SizedBox(height: 22),
+
+                        // ── Аккаунт / Выход ──
+                        IosGroupedSection(
+                          header: 'Аккаунт',
+                          children: [
+                            IosNavTile(
+                              icon: Icons.logout_rounded,
+                              iconColor: AppTheme.red(context),
+                              title: 'Выйти из аккаунта',
+                              isDestructive: true,
+                              showChevron: false,
+                              onTap: _confirmLogout,
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Домов в обслуживании',
-                      style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(140)),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      _housesCountText(housesCount),
-                      style: TextStyle(fontSize: 15, color: theme.colorScheme.onSurface),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+      ),
     );
   }
 
-  /// Секция «Лицевой счёт»
-  Widget _buildAccountsSection(ThemeData theme) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Section header
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.teal.withAlpha(25),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(Icons.receipt_long_outlined, color: Colors.teal, size: 20),
-            ),
-            const SizedBox(width: 12),
-            Text(
-              'Лицевой счёт',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: theme.colorScheme.onSurface,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-
-        // Account cards
-        for (final acc in _accounts!) ...[
-          _buildAccountCard(theme, acc),
-          const SizedBox(height: 10),
-        ],
-      ],
+  Future<void> _confirmLogout() async {
+    final confirm = await showIosConfirmDialog(
+      context,
+      title: 'Выход из аккаунта',
+      message: 'Вы уверены, что хотите выйти из кабинета жильца?',
+      confirmLabel: 'Выйти',
+      isDestructive: true,
+      icon: Icons.logout_rounded,
     );
+    if (confirm && mounted) {
+      await ref.read(authProvider.notifier).logout();
+      if (mounted) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    }
   }
 
-  Widget _buildAccountCard(ThemeData theme, Map<String, dynamic> acc) {
-    final accountNumber = acc['account_number'] as String? ?? '';
-    final fio = acc['fio'] as String? ?? '';
-    final address = acc['address'] as String? ?? '';
+  Widget _buildAccountCard(Map<String, dynamic> acc) {
+    final accountNumber = acc['account_number']?.toString() ?? '';
+    final fio = acc['fio']?.toString() ?? '';
+    final address = acc['address']?.toString() ?? '';
     final area = acc['area'] as num?;
-    final serviceType = acc['service_type'] as String? ?? '';
-    final accStatus = acc['status'] as String? ?? '';
-    final phone = acc['phone'] as String? ?? '';
-    final email = acc['email'] as String? ?? '';
-    final jku = acc['jku_identifier'] as String? ?? '';
+    final serviceType = acc['service_type']?.toString() ?? '';
+    final accStatus = acc['status']?.toString() ?? '';
+    final jku = acc['jku_identifier']?.toString() ?? '';
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.teal.withAlpha(40)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Account number (highlighted)
-          GestureDetector(
-            onLongPress: accountNumber.isNotEmpty ? () => _copyToClipboard(accountNumber) : null,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.teal.withAlpha(20),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.tag, size: 16, color: Colors.teal),
-                  const SizedBox(width: 6),
-                  Text(
-                    accountNumber.isNotEmpty ? accountNumber : '—',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.teal,
+    final rows = <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+        child: Row(
+          children: [
+            const IosSquircleIcon(
+              icon: Icons.receipt_long_rounded,
+              color: Colors.teal,
+              size: 32,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: GestureDetector(
+                onTap: accountNumber.isNotEmpty
+                    ? () => _copyToClipboard(accountNumber)
+                    : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Лицевой счёт',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color:
+                            Theme.of(context).colorScheme.onSurface.withAlpha(135),
+                      ),
                     ),
-                  ),
-                  if (accountNumber.isNotEmpty) ...[
-                    const SizedBox(width: 6),
-                    Icon(Icons.copy, size: 13, color: Colors.teal.withAlpha(140)),
+                    Text(
+                      accountNumber.isNotEmpty ? accountNumber : '—',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.teal,
+                      ),
+                    ),
                   ],
-                ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-
-          if (fio.isNotEmpty)
-            _accountRow(Icons.person_outline, 'ФИО', fio),
-          if (address.isNotEmpty)
-            _accountRow(Icons.location_on_outlined, 'Адрес', address),
-          if (area != null && area > 0)
-            _accountRow(Icons.square_foot, 'Площадь', '${area.toStringAsFixed(1)} м²'),
-          if (serviceType.isNotEmpty)
-            _accountRow(Icons.build_outlined, 'Услуга', serviceType),
-          if (accStatus.isNotEmpty)
-            _accountRow(Icons.info_outline, 'Статус', accStatus),
-          if (phone.isNotEmpty)
-            _accountRow(Icons.phone_outlined, 'Телефон', phone),
-          if (email.isNotEmpty)
-            _accountRow(Icons.email_outlined, 'Email', email),
-          if (jku.isNotEmpty)
-            _accountRow(Icons.qr_code, 'ЖКУ', jku),
-        ],
-      ),
-    );
-  }
-
-  Widget _accountRow(IconData icon, String label, String value) {
-    return GestureDetector(
-      onLongPress: () => _copyToClipboard(value),
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, size: 18, color: Colors.teal.withAlpha(180)),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label, style: TextStyle(fontSize: 11, color: Colors.grey[500])),
-                  const SizedBox(height: 1),
-                  Text(value, style: const TextStyle(fontSize: 14)),
-                ],
+            if (accountNumber.isNotEmpty)
+              IosCircleIconButton(
+                icon: Icons.copy_rounded,
+                tooltip: 'Скопировать Л/С',
+                size: 32,
+                iconSize: 16,
+                iconColor: Colors.teal,
+                onPressed: () => _copyToClipboard(accountNumber),
               ),
-            ),
-            Icon(Icons.copy, size: 14, color: Colors.grey[400]),
           ],
         ),
       ),
+      if (fio.isNotEmpty)
+        IosDetailRow(
+          label: 'ФИО',
+          value: fio,
+          onTap: () => _copyToClipboard(fio),
+        ),
+      if (address.isNotEmpty)
+        IosDetailRow(
+          label: 'Адрес',
+          value: address,
+          onTap: () => _copyToClipboard(address),
+        ),
+      if (area != null && area > 0)
+        IosDetailRow(
+          label: 'Площадь',
+          value: '${area.toStringAsFixed(1)} м²',
+        ),
+      if (serviceType.isNotEmpty)
+        IosDetailRow(label: 'Услуга', value: serviceType),
+      if (accStatus.isNotEmpty) IosDetailRow(label: 'Статус', value: accStatus),
+      if (jku.isNotEmpty)
+        IosDetailRow(
+          label: 'ЖКУ',
+          value: jku,
+          onTap: () => _copyToClipboard(jku),
+        ),
+    ];
+
+    return IosGroupedSection(
+      dividerIndent: 16,
+      children: rows,
     );
   }
 
-  /// Карточка телефона УК с возможностью вызова
-  Widget _phoneCard(ThemeData theme, String phone) {
-    return GestureDetector(
-      onTap: () => _showCallDialog(phone),
-      onLongPress: () => _copyToClipboard(phone),
-      child: Container(
-        width: double.infinity,
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: theme.colorScheme.onSurface.withAlpha(30)),
+  Widget _buildManagementCompanySection() {
+    final mc = _managementCompany!;
+    final name = mc['name']?.toString() ?? '';
+    final phone = mc['phone']?.toString() ?? '';
+    final email = mc['email']?.toString() ?? '';
+    final address = mc['address']?.toString() ?? '';
+    final director = mc['director']?.toString() ?? '';
+    final housesCount = (mc['houses_count'] as num?)?.toInt() ?? 0;
+    final accent = AppTheme.accent(context);
+
+    return IosGroupedSection(
+      header: 'Управляющая компания',
+      dividerIndent: 16,
+      children: [
+        IosNavTile(
+          icon: Icons.business_rounded,
+          iconColor: accent,
+          title: name.isNotEmpty ? name : 'Не указано',
+          subtitle: housesCount > 0
+              ? 'В обслуживании: ${_housesCountText(housesCount)}'
+              : null,
+          showChevron: false,
         ),
-        child: Row(
-          children: [
-            const Icon(Icons.phone_outlined, size: 22, color: AppTheme.primaryBlue),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Телефон УК', style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(140))),
-                  const SizedBox(height: 2),
-                  Text(
-                    phone,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      color: AppTheme.primaryBlue,
-                      decoration: TextDecoration.underline,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.call, size: 20, color: Colors.green.withAlpha(180)),
-          ],
-        ),
-      ),
+        if (director.isNotEmpty)
+          IosDetailRow(
+            label: 'Руководитель',
+            value: director,
+            onTap: () => _copyToClipboard(director),
+          ),
+        if (phone.isNotEmpty)
+          IosDetailRow(
+            icon: Icons.call_rounded,
+            iconColor: AppTheme.green(context),
+            label: 'Телефон УК',
+            value: phone,
+            valueColor: accent,
+            onTap: () => _showCallDialog(phone),
+          ),
+        if (email.isNotEmpty)
+          IosDetailRow(
+            label: 'Email УК',
+            value: email,
+            onTap: () => _copyToClipboard(email),
+          ),
+        if (address.isNotEmpty)
+          IosDetailRow(
+            label: 'Адрес УК',
+            value: address,
+            onTap: () => _copyToClipboard(address),
+          ),
+      ],
     );
   }
 
-  void _showCallDialog(String phone) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Позвонить'),
-        content: Text('Набрать номер $phone?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
-          ),
-          ElevatedButton.icon(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _makePhoneCall(phone);
-            },
-            icon: const Icon(Icons.call, size: 18),
-            label: const Text('Позвонить'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.green,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-          ),
-        ],
-      ),
+  Future<void> _showCallDialog(String phone) async {
+    final ok = await showIosConfirmDialog(
+      context,
+      title: 'Позвонить в УК',
+      message: 'Набрать номер $phone?',
+      confirmLabel: 'Позвонить',
+      icon: Icons.call_rounded,
     );
+    if (ok) {
+      await _makePhoneCall(phone);
+    }
   }
 
   Future<void> _makePhoneCall(String phone) async {
-    // Clean the phone number — keep only digits and leading +
     final cleaned = phone.replaceAll(RegExp(r'[^\d+]'), '');
     final uri = Uri.parse('tel:$cleaned');
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri);
     }
-  }
-
-  Widget _infoCard(ThemeData theme, IconData icon, String label, String value) {
-    return GestureDetector(
-      onLongPress: () => _copyToClipboard(value),
-      child: Container(
-        width: double.infinity,
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: theme.colorScheme.onSurface.withAlpha(30)),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 22, color: AppTheme.primaryBlue),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label, style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(140))),
-                  const SizedBox(height: 2),
-                  Text(value, style: TextStyle(fontSize: 15, color: theme.colorScheme.onSurface)),
-                ],
-              ),
-            ),
-            Icon(Icons.copy, size: 16, color: theme.colorScheme.onSurface.withAlpha(60)),
-          ],
-        ),
-      ),
-    );
   }
 
   void _copyToClipboard(String text) {
@@ -601,7 +496,6 @@ class _ResidentProfileScreenState extends ConsumerState<ResidentProfileScreen> {
       SnackBar(
         content: Text('Скопировано: $text'),
         duration: const Duration(seconds: 2),
-        behavior: SnackBarBehavior.floating,
       ),
     );
   }
