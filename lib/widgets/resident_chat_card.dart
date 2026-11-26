@@ -1,17 +1,20 @@
 import 'dart:async';
 import 'dart:developer' as dev;
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/base_api_service.dart';
+import '../services/file_export_helper.dart';
 import '../services/realtime_service.dart';
 import '../services/resident_chat_read_service.dart';
 import '../utils/app_theme.dart';
 import 'ios_ui.dart';
 
 /// Чат по инциденту для жильца в стиле iOS 27.2.1 (сообщения жильца справа
-/// в акцентном пузыре, ответы сотрудников слева).
+/// в акцентном пузыре, ответы сотрудников слева, с отображением фото и файлов).
 class ResidentChatCard extends ConsumerStatefulWidget {
   final int incidentId;
 
@@ -31,6 +34,21 @@ class _ResidentChatCardState extends ConsumerState<ResidentChatCard> {
   bool _isSending = false;
   Timer? _pollTimer;
   StreamSubscription<Map<String, dynamic>>? _wsSub;
+
+  /// Кэш загруженных байтов вложений (commentId -> bytes), чтобы не качать
+  /// фото повторно при прокрутке и перерисовке чата.
+  final Map<int, Uint8List> _attachmentBytesCache = {};
+  final Map<int, Future<Uint8List?>> _attachmentFutures = {};
+
+  static const _imageExtensions = {
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.webp',
+    '.gif',
+    '.heic',
+    '.bmp',
+  };
 
   @override
   void initState() {
@@ -111,12 +129,17 @@ class _ResidentChatCardState extends ConsumerState<ResidentChatCard> {
       final data = response.data as List;
       final newComments =
           data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-      if (newComments.length != _comments.length && mounted) {
+      final lastOldId = _comments.isNotEmpty ? _comments.last['id'] : null;
+      final lastNewId = newComments.isNotEmpty ? newComments.last['id'] : null;
+      if ((newComments.length != _comments.length || lastOldId != lastNewId) &&
+          mounted) {
         final grew = newComments.length > _comments.length;
         setState(() => _comments = newComments);
         _scrollToBottom();
         if (grew) {
-          ref.read(residentUnreadCountsProvider.notifier).markAsRead(widget.incidentId);
+          ref
+              .read(residentUnreadCountsProvider.notifier)
+              .markAsRead(widget.incidentId);
         }
       }
     } catch (_) {}
@@ -175,6 +198,109 @@ class _ResidentChatCardState extends ConsumerState<ResidentChatCard> {
     });
   }
 
+  int? _commentId(Map<String, dynamic> c) {
+    final raw = c['id'];
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return int.tryParse(raw?.toString() ?? '');
+  }
+
+  bool _hasAttachment(Map<String, dynamic> c) {
+    final url = c['attachment_url']?.toString() ?? '';
+    final name = c['attachment_name']?.toString() ?? '';
+    return url.isNotEmpty || name.isNotEmpty;
+  }
+
+  bool _isImageAttachment(Map<String, dynamic> c) {
+    final ct = (c['attachment_content_type']?.toString() ?? '').toLowerCase();
+    if (ct.startsWith('image/')) return true;
+    final name = (c['attachment_name']?.toString() ?? '').toLowerCase();
+    return _imageExtensions.any(name.endsWith);
+  }
+
+  Future<Uint8List?> _loadAttachmentBytes(int commentId) {
+    final cached = _attachmentBytesCache[commentId];
+    if (cached != null) return Future.value(cached);
+    return _attachmentFutures.putIfAbsent(commentId, () async {
+      try {
+        final dio = ref.read(dioProvider);
+        final resp = await dio.get<List<int>>(
+          '/residents/me/incidents/${widget.incidentId}/comments/$commentId/attachment',
+          options: Options(responseType: ResponseType.bytes),
+        );
+        final data = resp.data;
+        if (data == null || data.isEmpty) return null;
+        final bytes = Uint8List.fromList(data);
+        _attachmentBytesCache[commentId] = bytes;
+        return bytes;
+      } catch (e) {
+        dev.log('ResidentChat: Failed to load attachment $commentId: $e',
+            name: 'Chat');
+        _attachmentFutures.remove(commentId);
+        return null;
+      }
+    });
+  }
+
+  Future<void> _downloadAttachmentFile(Map<String, dynamic> c) async {
+    final cid = _commentId(c);
+    if (cid == null) return;
+    final name = (c['attachment_name']?.toString() ?? '').trim();
+    final fileName = name.isNotEmpty ? name : 'attachment_$cid';
+    final mime = c['attachment_content_type']?.toString();
+
+    final bytes = await _loadAttachmentBytes(cid);
+    if (!mounted) return;
+    if (bytes == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Не удалось загрузить файл'),
+          backgroundColor: AppTheme.red(context),
+        ),
+      );
+      return;
+    }
+    try {
+      await FileExportHelper.exportBytes(
+        bytes: bytes,
+        fileName: fileName,
+        mimeType: mime,
+        subject: fileName,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ошибка сохранения файла: $e'),
+            backgroundColor: AppTheme.red(context),
+          ),
+        );
+      }
+    }
+  }
+
+  void _openFullscreenPhoto(Uint8List bytes, String fileName, String? mime) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => _ResidentChatPhotoViewer(
+          bytes: bytes,
+          fileName: fileName,
+          mimeType: mime,
+        ),
+      ),
+    );
+  }
+
+  String _formatSize(dynamic rawSize) {
+    final size = rawSize is int
+        ? rawSize
+        : (rawSize is num ? rawSize.toInt() : int.tryParse('$rawSize'));
+    if (size == null || size <= 0) return '';
+    if (size < 1024) return '$size Б';
+    if (size < 1024 * 1024) return '${(size / 1024).toStringAsFixed(0)} КБ';
+    return '${(size / (1024 * 1024)).toStringAsFixed(1)} МБ';
+  }
+
   String _formatTime(String? createdAt) {
     if (createdAt == null) return '';
     try {
@@ -229,7 +355,7 @@ class _ResidentChatCardState extends ConsumerState<ResidentChatCard> {
 
           // Область сообщений
           Container(
-            height: 310,
+            height: 340,
             decoration: BoxDecoration(
               color: AppTheme.subtleFill(context),
               borderRadius: BorderRadius.circular(16),
@@ -351,6 +477,163 @@ class _ResidentChatCardState extends ConsumerState<ResidentChatCard> {
     );
   }
 
+  Widget _buildAttachmentWidget(
+    BuildContext context,
+    Map<String, dynamic> c, {
+    required bool isResidentMsg,
+  }) {
+    final cid = _commentId(c);
+    final name = (c['attachment_name']?.toString() ?? '').trim();
+    final displayName = name.isNotEmpty ? name : 'Вложение';
+    final sizeText = _formatSize(c['attachment_size']);
+    final mime = c['attachment_content_type']?.toString();
+    final isImage = _isImageAttachment(c);
+
+    if (isImage && cid != null) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: FutureBuilder<Uint8List?>(
+          future: _loadAttachmentBytes(cid),
+          builder: (ctx, snap) {
+            if (snap.connectionState == ConnectionState.waiting &&
+                !_attachmentBytesCache.containsKey(cid)) {
+              return Container(
+                width: 210,
+                height: 140,
+                decoration: BoxDecoration(
+                  color: Colors.black.withAlpha(22),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Center(
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              );
+            }
+            final bytes = snap.data ?? _attachmentBytesCache[cid];
+            if (bytes != null && bytes.isNotEmpty) {
+              return GestureDetector(
+                key: ValueKey('resident_chat_photo_$cid'),
+                onTap: () => _openFullscreenPhoto(bytes, displayName, mime),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: 120,
+                      minHeight: 88,
+                      maxWidth: 240,
+                      maxHeight: 220,
+                    ),
+                    child: Image.memory(
+                      bytes,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => _buildFileChip(
+                        context,
+                        c,
+                        displayName: displayName,
+                        sizeText: sizeText,
+                        isImage: true,
+                        isResidentMsg: isResidentMsg,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+            return _buildFileChip(
+              context,
+              c,
+              displayName: displayName,
+              sizeText: sizeText,
+              isImage: true,
+              isResidentMsg: isResidentMsg,
+            );
+          },
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: _buildFileChip(
+        context,
+        c,
+        displayName: displayName,
+        sizeText: sizeText,
+        isImage: isImage,
+        isResidentMsg: isResidentMsg,
+      ),
+    );
+  }
+
+  Widget _buildFileChip(
+    BuildContext context,
+    Map<String, dynamic> c, {
+    required String displayName,
+    required String sizeText,
+    required bool isImage,
+    required bool isResidentMsg,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final fg = isResidentMsg ? Colors.white : cs.onSurface;
+    return InkWell(
+      onTap: () => _downloadAttachmentFile(c),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: isResidentMsg
+              ? Colors.white.withAlpha(32)
+              : AppTheme.subtleFill(context),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isResidentMsg
+                ? Colors.white.withAlpha(50)
+                : AppTheme.glassBorder(context),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isImage ? Icons.image_rounded : Icons.insert_drive_file_rounded,
+              size: 18,
+              color: fg,
+            ),
+            const SizedBox(width: 7),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                    ),
+                  ),
+                  if (sizeText.isNotEmpty)
+                    Text(
+                      sizeText,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: fg.withAlpha(160),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            Icon(Icons.download_rounded, size: 16, color: fg.withAlpha(185)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildBubble(BuildContext context, Map<String, dynamic> c) {
     final cs = Theme.of(context).colorScheme;
     final accent = AppTheme.accent(context);
@@ -368,8 +651,13 @@ class _ResidentChatCardState extends ConsumerState<ResidentChatCard> {
             senderName ??
             'Сотрудник')
         .toString();
-    final text = (c['text'] ?? '').toString();
+    final text = (c['text'] ?? '').toString().trim();
     final time = _formatTime(c['created_at'] as String?);
+    final hasAttachment = _hasAttachment(c);
+    final attName = (c['attachment_name']?.toString() ?? '').trim();
+    final isAutoAttachmentPlaceholder = hasAttachment &&
+        attName.isNotEmpty &&
+        (text == '📎 $attName' || text == attName);
 
     if (isSystem) {
       return Padding(
@@ -429,16 +717,23 @@ class _ResidentChatCardState extends ConsumerState<ResidentChatCard> {
                       color: accent,
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 4),
                 ],
-                Text(
-                  text,
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 1.35,
-                    color: isResidentMsg ? Colors.white : cs.onSurface,
+                if (hasAttachment)
+                  _buildAttachmentWidget(
+                    context,
+                    c,
+                    isResidentMsg: isResidentMsg,
                   ),
-                ),
+                if (text.isNotEmpty && !isAutoAttachmentPlaceholder)
+                  Text(
+                    text,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.35,
+                      color: isResidentMsg ? Colors.white : cs.onSurface,
+                    ),
+                  ),
                 if (time.isNotEmpty) ...[
                   const SizedBox(height: 3),
                   Align(
@@ -457,6 +752,65 @@ class _ResidentChatCardState extends ConsumerState<ResidentChatCard> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ResidentChatPhotoViewer extends StatelessWidget {
+  final Uint8List bytes;
+  final String fileName;
+  final String? mimeType;
+
+  const _ResidentChatPhotoViewer({
+    required this.bytes,
+    required this.fileName,
+    this.mimeType,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: Colors.white),
+        title: Text(
+          fileName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: Colors.white, fontSize: 15),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Сохранить фото',
+            icon: const Icon(Icons.download_rounded, color: Colors.white),
+            onPressed: () async {
+              try {
+                await FileExportHelper.exportBytes(
+                  bytes: bytes,
+                  fileName: fileName,
+                  mimeType: mimeType,
+                  subject: fileName,
+                );
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Не удалось сохранить: $e')),
+                  );
+                }
+              }
+            },
+          ),
+        ],
+      ),
+      body: Center(
+        child: InteractiveViewer(
+          minScale: 0.7,
+          maxScale: 5.0,
+          child: Image.memory(bytes, fit: BoxFit.contain),
         ),
       ),
     );
