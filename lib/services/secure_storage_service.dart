@@ -6,22 +6,33 @@ import '../utils/constants.dart';
 
 const String _deviceIdKey = 'device_unique_id';
 
+/// Единое хранилище приложения «Кабинет жильца».
+/// На Web задаётся отдельный `dbName`/`publicKey`, чтобы полностью изолировать
+/// токены и настройки жильца от панели сотрудников `/` на том же домене.
+const FlutterSecureStorage appSecureStorage = FlutterSecureStorage(
+  aOptions: AndroidOptions(),
+  iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
+  mOptions: MacOsOptions(accessibility: KeychainAccessibility.first_unlock),
+  webOptions: WebOptions(
+    dbName: 'StandartJkhEncryptedStorage',
+    publicKey: 'StandartJkhStorage',
+  ),
+);
+
 final secureStorageServiceProvider = Provider<SecureStorageService>((ref) {
   return SecureStorageService();
 });
 
 class SecureStorageService {
-  final FlutterSecureStorage _storage = const FlutterSecureStorage(
-    aOptions: AndroidOptions(),
-    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
-    mOptions: MacOsOptions(accessibility: KeychainAccessibility.first_unlock),
-  );
+  final FlutterSecureStorage _storage = appSecureStorage;
 
   Future<void> _safeWrite(String key, String value) async {
     try {
       await _storage.write(key: key, value: value);
     } on PlatformException catch (e) {
       print('⚠️ [SecureStorageService] Write failed ($key): ${e.message}.');
+    } on MissingPluginException catch (e) {
+      print('⚠️ [SecureStorageService] Plugin missing on write ($key): $e');
     }
   }
 
@@ -31,6 +42,9 @@ class SecureStorageService {
     } on PlatformException catch (e) {
       print('⚠️ [SecureStorageService] Read failed ($key): ${e.message}.');
       return null;
+    } on MissingPluginException catch (e) {
+      print('⚠️ [SecureStorageService] Plugin missing on read ($key): $e');
+      return null;
     }
   }
 
@@ -39,6 +53,8 @@ class SecureStorageService {
       await _storage.delete(key: key);
     } on PlatformException catch (e) {
       print('⚠️ [SecureStorageService] Delete failed ($key): ${e.message}.');
+    } on MissingPluginException catch (e) {
+      print('⚠️ [SecureStorageService] Plugin missing on delete ($key): $e');
     }
   }
 

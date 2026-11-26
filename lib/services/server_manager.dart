@@ -115,10 +115,11 @@ class ServerManagerState {
   }
 
   String get currentBaseUrl =>
-      activeServer?.url ?? 'https://api.teploservis05.ru/api/v1';
+      activeServer?.url ?? ServerManagerNotifier.defaultBaseUrlForPlatform();
 
   String get currentWsBaseUrl =>
-      activeServer?.wsBaseUrl ?? 'wss://api.teploservis05.ru/api/v1/sync/ws';
+      activeServer?.wsBaseUrl ??
+      ServerManagerNotifier.defaultWsBaseUrlForPlatform();
 
   ServerManagerState copyWith({
     List<ServerEntry>? servers,
@@ -139,6 +140,44 @@ class ServerManagerNotifier extends ChangeNotifier {
   static const _serversKey = 'ServerManager_Servers';
   static const _activeIdKey = 'ServerManager_ActiveServerId';
   static const _migrationKey = 'ServerManager_MigrationDone';
+
+  static const String defaultNativeBaseUrl =
+      'https://api.teploservis05.ru/api/v1';
+  static const String defaultWebFallbackBaseUrl =
+      'https://standart.teploservis05.ru/api/v1';
+
+  /// Базовый URL API по умолчанию для текущей платформы.
+  /// На Web всегда используется same-origin (`${Uri.base.origin}/api/v1`),
+  /// чтобы не упираться в CORS и автоматически работать на домене развёртывания.
+  static String defaultBaseUrlForPlatform({
+    bool? isWebOverride,
+    Uri? baseUriOverride,
+  }) {
+    final isWeb = isWebOverride ?? kIsWeb;
+    if (!isWeb) return defaultNativeBaseUrl;
+    final uri = baseUriOverride ?? Uri.base;
+    final isHttp = uri.scheme == 'http' || uri.scheme == 'https';
+    final isLocal = uri.host == 'localhost' || uri.host == '127.0.0.1';
+    if (isHttp && uri.host.isNotEmpty && !isLocal) {
+      return '${uri.origin}/api/v1';
+    }
+    return defaultWebFallbackBaseUrl;
+  }
+
+  /// Базовый WebSocket URL по умолчанию для текущей платформы.
+  static String defaultWsBaseUrlForPlatform({
+    bool? isWebOverride,
+    Uri? baseUriOverride,
+  }) {
+    final base = defaultBaseUrlForPlatform(
+      isWebOverride: isWebOverride,
+      baseUriOverride: baseUriOverride,
+    );
+    final wsUrl = base
+        .replaceFirst('https://', 'wss://')
+        .replaceFirst('http://', 'ws://');
+    return '$wsUrl/sync/ws';
+  }
 
   ServerManagerState _state = const ServerManagerState();
   ServerManagerState get state => _state;
@@ -181,22 +220,25 @@ class ServerManagerNotifier extends ChangeNotifier {
     // Миграция: при первом запуске создаём дефолтный сервер
     if (migrationDone != 'true' && servers.isEmpty) {
       final defaultServer = ServerEntry(
-        id: 'default-teploservis05',
-        name: 'Единый оператор',
-        url: 'https://api.teploservis05.ru/api/v1',
+        id: kIsWeb ? 'default-standart-web' : 'default-teploservis05',
+        name: kIsWeb ? 'Кабинет жильца' : 'Единый оператор',
+        url: defaultBaseUrlForPlatform(),
       );
       servers = [defaultServer];
       await _saveServers(servers);
       await _write(_activeIdKey, defaultServer.id);
       await _write(_migrationKey, 'true');
-      debugPrint('🖥️ [ServerManager] Миграция: создан дефолтный сервер');
+      debugPrint('🖥️ [ServerManager] Миграция: создан дефолтный сервер (${defaultServer.url})');
     } else if (migrationDone != 'true') {
       await _write(_migrationKey, 'true');
     }
 
+    final resolvedActiveId =
+        activeId ?? (servers.isNotEmpty ? servers.first.id : null);
+
     _updateState(ServerManagerState(
       servers: servers,
-      activeServerId: activeId,
+      activeServerId: resolvedActiveId,
     ));
   }
 

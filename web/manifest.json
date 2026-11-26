@@ -1,11 +1,11 @@
 {
-    "name": "teploservice_flutter",
-    "short_name": "teploservice_flutter",
+    "name": "Кабинет жильца — Стандарт",
+    "short_name": "Кабинет жильца",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#0D121F",
+    "theme_color": "#0D121F",
+    "description": "Кабинет жильца: лицевой счёт, задолженность, чеки с QR и уведомления по дому",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

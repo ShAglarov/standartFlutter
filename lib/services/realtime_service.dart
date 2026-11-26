@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math; // ADDED: for jitter
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../utils/constants.dart';
+import '../utils/platform_info.dart';
 import 'secure_storage_service.dart';
 import 'device_id_service.dart';
 import 'dart:developer' as dev;
@@ -428,10 +429,13 @@ class RealtimeService {
   /// Внутренняя реализация получения GPS-координат.
   Future<Position?> _doGetPosition() async {
     try {
-      // Geolocator не поддерживает Windows/Linux
-      if (Platform.isWindows || Platform.isLinux) return null;
-      // На macOS Desktop (не "Designed for iPad") — пропускаем
-      if (Platform.isMacOS) return null;
+      // Geolocator не используется на Web и десктопных платформах
+      if (kIsWeb ||
+          AppPlatform.isWindows ||
+          AppPlatform.isLinux ||
+          AppPlatform.isMacOS) {
+        return null;
+      }
 
       // Проверяем разрешения (без requestPermission — не блокируем pong)
       final permission = await Geolocator.checkPermission();

@@ -1,47 +1,29 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:window_manager/window_manager.dart';
 import 'utils/app_theme.dart';
+import 'utils/platform_info.dart';
 import 'providers/theme_provider.dart';
 import 'utils/constants.dart';
 import 'screens/resident_home_screen.dart';
 import 'screens/login_screen.dart';
 import 'providers/auth_providers.dart';
+import 'services/secure_storage_service.dart';
 import 'services/server_manager.dart';
 
 final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
-class MyHttpOverrides extends HttpOverrides {
-  @override
-  HttpClient createHttpClient(SecurityContext? context) {
-    return super.createHttpClient(context)
-      ..badCertificateCallback = (X509Certificate cert, String host, int port) => true;
-  }
-}
-
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  HttpOverrides.global = MyHttpOverrides();
+  // SECURITY: в release проверка TLS обязательна, на Web — no-op.
+  AppPlatform.initGlobalHttpOverrides();
 
-  if (Platform.isMacOS) {
-    await windowManager.ensureInitialized();
-    windowManager.waitUntilReadyToShow(const WindowOptions(), () async {
-      await windowManager.show();
-      await windowManager.setHasShadow(true);
-      await windowManager.focus();
-    });
-  }
+  await AppPlatform.initMacOsWindow();
 
   // ============================================================
   // Инициализация ServerManager
   // ============================================================
-  const storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(),
-    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
-    mOptions: MacOsOptions(accessibility: KeychainAccessibility.first_unlock),
-  );
+  const storage = appSecureStorage;
 
   final serverManager = ServerManagerNotifier(
     read: (key) => storage.read(key: 'sm_$key'),
@@ -93,15 +75,25 @@ class MyApp extends ConsumerWidget {
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,
       scaffoldMessengerKey: scaffoldMessengerKey,
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [
+        Locale('ru'),
+        Locale('en'),
+      ],
+      locale: const Locale('ru'),
       home: _getHome(authState),
     );
   }
 
   Widget _getHome(AuthState authState) {
     if (authState.isLoading && authState.status == AuthStatus.initial) {
-      return const Scaffold(
-        backgroundColor: AppTheme.darkBackground,
-        body: Center(
+      return Scaffold(
+        backgroundColor: AppTheme.effectiveDarkBackground,
+        body: const Center(
           child: CircularProgressIndicator(color: AppTheme.primaryBlue),
         ),
       );

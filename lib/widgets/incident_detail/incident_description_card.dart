@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../base_card.dart';
+import '../../utils/app_theme.dart';
+import '../ios_ui.dart';
 
 class IncidentDescriptionCard extends StatelessWidget {
   final String? description;
@@ -9,55 +10,58 @@ class IncidentDescriptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = description != null && description!.isNotEmpty ? description! : null;
+    final cs = Theme.of(context).colorScheme;
+    final text =
+        description != null && description!.isNotEmpty ? description! : null;
 
-    return BaseCard(
+    return IosGlassCard(
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Container(
-                width: 4,
-                height: 20,
-                color: Colors.purple,
+              const IosSquircleIcon(
+                icon: Icons.description_rounded,
+                color: AppTheme.systemPurple,
+                size: 30,
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Text(
-                'ОПИСАНИЕ',
+                'Описание',
                 style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: Theme.of(context).colorScheme.onSurface,
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  color: cs.onSurface,
                 ),
               ),
-              if (text != null) ...[ 
+              if (text != null) ...[
                 const Spacer(),
-                Icon(Icons.copy, size: 14, color: Theme.of(context).colorScheme.onSurface.withAlpha(80)),
-              ],
-            ],
-          ),
-          const SizedBox(height: 16),
-          GestureDetector(
-            onLongPress: text != null
-                ? () {
+                IosCircleIconButton(
+                  icon: Icons.copy_rounded,
+                  tooltip: 'Скопировать',
+                  size: 30,
+                  iconSize: 15,
+                  onPressed: () {
                     Clipboard.setData(ClipboardData(text: text));
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
                         content: Text('Описание скопировано'),
                         duration: Duration(seconds: 2),
-                        behavior: SnackBarBehavior.floating,
                       ),
                     );
-                  }
-                : null,
-            child: Text(
-              text ?? 'Нет описания',
-              style: TextStyle(
-                fontSize: 16,
-                color: Theme.of(context).colorScheme.onSurface,
-                height: 1.4,
-              ),
+                  },
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            text ?? 'Нет описания',
+            style: TextStyle(
+              fontSize: 15,
+              color: cs.onSurface,
+              height: 1.45,
             ),
           ),
         ],

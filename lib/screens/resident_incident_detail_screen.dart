@@ -1,19 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'dart:async';
-import '../models/incident_models.dart';
-import '../services/resident_auth_service.dart';
-import '../services/realtime_service.dart';
-import '../providers/incident_providers.dart';
-// boiler_house_info_card and affected_houses_card hidden from resident view
-import '../widgets/incident_detail/incident_description_card.dart';
-import '../widgets/resident_chat_card.dart';
-import '../utils/constants.dart';
 
-/// Экран деталей инцидента для жильца (read-only).
-/// Жилец видит информацию об инциденте и может писать в чат.
-/// Без возможности: редактировать, закрывать, добавлять фото.
+import '../models/incident_models.dart';
+import '../providers/incident_providers.dart';
+import '../services/realtime_service.dart';
+import '../services/resident_auth_service.dart';
+import '../utils/app_theme.dart';
+import '../utils/constants.dart';
+import '../widgets/incident_detail/incident_description_card.dart';
+import '../widgets/ios_ui.dart';
+import '../widgets/resident_chat_card.dart';
+
+/// Экран деталей инцидента для жильца (read-only) в стиле iOS 27.2.1.
 class ResidentIncidentDetailScreen extends ConsumerStatefulWidget {
   final int incidentId;
 
@@ -38,9 +39,7 @@ class _ResidentIncidentDetailScreenState
     _loadIncident();
     _listenIncidentWS();
 
-    // Реагируем на globalRefreshEvent — DataSyncService обработал WS-обновление,
-    // перезагружаем данные инцидента, чтобы отобразить свежий статус.
-    ref.listenManual(globalRefreshEventProvider, (_, __) {
+    ref.listenManual(globalRefreshEventProvider, (_, _) {
       _loadIncident(silent: true);
     });
   }
@@ -57,7 +56,6 @@ class _ResidentIncidentDetailScreenState
         final entityId = data['entity_id'];
         if (entityId == widget.incidentId ||
             entityId?.toString() == widget.incidentId.toString()) {
-          // Тихо перезагружаем (без спиннера/ошибки)
           _loadIncident(silent: true);
         }
       });
@@ -79,7 +77,6 @@ class _ResidentIncidentDetailScreenState
           .where((inc) => inc.id == widget.incidentId)
           .toList();
 
-      // Load photos
       List<Map<String, dynamic>> photos = [];
       try {
         photos = await authService.getIncidentPhotos(widget.incidentId);
@@ -110,80 +107,71 @@ class _ResidentIncidentDetailScreenState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        title: const Text('ИНЦИДЕНТ'),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
+        title: Text('Инцидент №${widget.incidentId}'),
+        actions: [
+          IosCircleIconButton(
+            icon: Icons.refresh_rounded,
+            tooltip: 'Обновить',
+            onPressed: _loadIncident,
+          ),
+          const SizedBox(width: 12),
+        ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? _buildError(theme)
-              : _incident == null
-                  ? Center(
-                      child: Text('Инцидент не найден',
-                          style: TextStyle(color: theme.colorScheme.onSurface)))
-                  : RefreshIndicator(
-                      onRefresh: _loadIncident,
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(16.0),
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        child: Column(
-                          children: [
-                            // Read-only header (no edit/toggle buttons)
-                            _ResidentIncidentHeader(incident: _incident!),
-                            const SizedBox(height: 16),
-
-                            // BoilerHouseInfoCard hidden from resident view
-                            // AffectedHousesCard hidden from resident view
-
-                            if (_incident!.description != null &&
-                                _incident!.description!.trim().isNotEmpty) ...[
-                              IncidentDescriptionCard(
-                                  description: _incident!.description!),
-                              const SizedBox(height: 16),
+      body: IosAdaptiveBody(
+        maxWidth: 780,
+        child: _isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? IosEmptyState(
+                    icon: Icons.error_outline_rounded,
+                    iconColor: AppTheme.red(context),
+                    title: 'Ошибка загрузки',
+                    subtitle: _error!,
+                    action: FilledButton.icon(
+                      onPressed: _loadIncident,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Повторить'),
+                    ),
+                  )
+                : _incident == null
+                    ? const IosEmptyState(
+                        icon: Icons.search_off_rounded,
+                        title: 'Инцидент не найден',
+                      )
+                    : RefreshIndicator(
+                        onRefresh: _loadIncident,
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _ResidentIncidentHeader(incident: _incident!),
+                              const SizedBox(height: 14),
+                              if (_incident!.description != null &&
+                                  _incident!.description!.trim().isNotEmpty) ...[
+                                IncidentDescriptionCard(
+                                  description: _incident!.description!,
+                                ),
+                                const SizedBox(height: 14),
+                              ],
+                              _ResidentIncidentPhotos(
+                                incidentId: widget.incidentId,
+                                initialPhotos: _photos,
+                              ),
+                              if (_photos.isNotEmpty)
+                                const SizedBox(height: 14),
+                              ResidentChatCard(incidentId: widget.incidentId),
                             ],
-
-                            // Фото инцидента (realtime через WS)
-                            _ResidentIncidentPhotos(
-                              incidentId: widget.incidentId,
-                              initialPhotos: _photos,
-                            ),
-                            const SizedBox(height: 16),
-
-                            // Чат — жилец может писать
-                            ResidentChatCard(incidentId: widget.incidentId),
-                            const SizedBox(height: 32),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
-    );
-  }
-
-  Widget _buildError(ThemeData theme) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text('Ошибка загрузки: $_error',
-              style: TextStyle(color: theme.colorScheme.onSurface)),
-          const SizedBox(height: 16),
-          ElevatedButton(
-            onPressed: _loadIncident,
-            child: const Text('Повторить'),
-          ),
-        ],
       ),
     );
   }
 }
-
-// MARK: - Read-only Incident Header
 
 class _ResidentIncidentHeader extends StatelessWidget {
   final IncidentResponse incident;
@@ -192,7 +180,7 @@ class _ResidentIncidentHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final cs = Theme.of(context).colorScheme;
     final isResolved = incident.status == IncidentStatus.resolved ||
         incident.status == IncidentStatus.closed;
     final isScheduled = incident.isScheduledLocal;
@@ -200,128 +188,103 @@ class _ResidentIncidentHeader extends StatelessWidget {
     final Color statusColor;
     final String statusText;
     if (isScheduled) {
-      statusColor = Colors.blueGrey;
-      statusText = 'ЗАПЛАНИРОВАН';
+      statusColor = AppTheme.accent(context);
+      statusText = 'Запланирован';
     } else if (isResolved) {
-      statusColor = Colors.green;
-      statusText = 'ЗАВЕРШЁН';
+      statusColor = AppTheme.green(context);
+      statusText = 'Завершён';
     } else {
-      statusColor = Colors.orange;
-      statusText = 'АКТИВЕН';
+      statusColor = AppTheme.orange(context);
+      statusText = 'Активен';
     }
 
-    // Ресурсы — ГВС/Отопление скрыты от жильца
-    final stoppedServices = <String>[];
-
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Status badge
-            Row(
-              children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: statusColor.withAlpha(40),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    statusText,
-                    style: TextStyle(
-                      color: statusColor,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
+    return IosGlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              IosStatusPill(
+                label: statusText,
+                color: statusColor,
+                showDot: !isResolved && !isScheduled,
+              ),
+              const Spacer(),
+              if (incident.createdAt != null)
+                Text(
+                  _formatDate(incident.createdAt!),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: cs.onSurface.withAlpha(135),
                   ),
                 ),
-                const Spacer(),
-                if (incident.createdAt != null)
-                  Text(
-                    _formatDate(incident.createdAt!),
-                    style: TextStyle(
-                        fontSize: 13,
-                        color: theme.colorScheme.onSurface.withAlpha(140)),
-                  ),
-              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          GestureDetector(
+            onLongPress: () {
+              final title = incident.title ?? 'Инцидент №${incident.id}';
+              Clipboard.setData(ClipboardData(text: title));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Заголовок скопирован'),
+                  duration: Duration(seconds: 2),
+                ),
+              );
+            },
+            child: Text(
+              incident.title ?? 'Инцидент №${incident.id}',
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+                color: cs.onSurface,
+              ),
             ),
+          ),
+          if (incident.startedAt != null || incident.finishedAt != null) ...[
             const SizedBox(height: 12),
-
-            // Title
-            GestureDetector(
-              onLongPress: () {
-                final title = incident.title ?? 'Инцидент №${incident.id}';
-                Clipboard.setData(ClipboardData(text: title));
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Заголовок скопирован'),
-                    duration: Duration(seconds: 2),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              },
-              child: Text(
-                incident.title ?? 'Инцидент №${incident.id}',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: theme.colorScheme.onSurface,
-                ),
-              ),
-            ),
-
-            // Stopped services
-            if (stoppedServices.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: stoppedServices
-                    .map((s) => Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.red.withAlpha(25),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(s,
-                              style: const TextStyle(
-                                  fontSize: 13, color: Colors.red)),
-                        ))
-                    .toList(),
-              ),
-            ],
-
-            // Dates
-            if (incident.startedAt != null || incident.finishedAt != null) ...[
-              const SizedBox(height: 12),
-              if (incident.startedAt != null)
-                _dateRow('Начало:', incident.startedAt!, theme),
-              if (incident.finishedAt != null)
-                _dateRow('Окончание:', incident.finishedAt!, theme),
-            ],
+            Divider(height: 1, color: cs.onSurface.withAlpha(16)),
+            const SizedBox(height: 10),
+            if (incident.startedAt != null)
+              _dateRow(context, 'Начало работ', incident.startedAt!),
+            if (incident.finishedAt != null)
+              _dateRow(context, 'Окончание', incident.finishedAt!),
           ],
-        ),
+        ],
       ),
     );
   }
 
-  Widget _dateRow(String label, String isoDate, ThemeData theme) {
+  Widget _dateRow(BuildContext context, String label, String isoDate) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Row(
         children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 13,
-                  color: theme.colorScheme.onSurface.withAlpha(140))),
+          Icon(
+            Icons.schedule_rounded,
+            size: 14,
+            color: cs.onSurface.withAlpha(120),
+          ),
           const SizedBox(width: 6),
-          Text(_formatDate(isoDate),
-              style: TextStyle(
-                  fontSize: 13, color: theme.colorScheme.onSurface)),
+          Text(
+            '$label:',
+            style: TextStyle(
+              fontSize: 13,
+              color: cs.onSurface.withAlpha(140),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            _formatDate(isoDate),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: cs.onSurface,
+            ),
+          ),
         ],
       ),
     );
@@ -336,8 +299,6 @@ class _ResidentIncidentHeader extends StatelessWidget {
     }
   }
 }
-
-// MARK: - Resident Incident Photos (with realtime WS updates)
 
 class _ResidentIncidentPhotos extends ConsumerStatefulWidget {
   final int incidentId;
@@ -383,18 +344,16 @@ class _ResidentIncidentPhotosState
         if (entityType != 'incident_photo') return;
 
         final actionType = data['action_type'] ?? msg['action_type'];
-        final entityData =
-            data['entity_data'] as Map<String, dynamic>? ?? data;
+        final entityData = data['entity_data'] as Map<String, dynamic>? ?? data;
 
         if (actionType == 'create') {
-          // На create, entity_data содержит данные фото с entity_id = incident_id
-          final photoIncidentId = entityData['entity_id'] ?? entityData['incident_id'];
+          final photoIncidentId =
+              entityData['entity_id'] ?? entityData['incident_id'];
           if (photoIncidentId == widget.incidentId ||
               photoIncidentId.toString() == widget.incidentId.toString()) {
             _addPhoto(entityData);
           }
         } else if (actionType == 'delete') {
-          // На delete, entity_id = photo_id (в data, не entity_data)
           final deletedPhotoId = data['entity_id'] ?? entityData['id'];
           _removePhotoById(deletedPhotoId);
         }
@@ -448,92 +407,110 @@ class _ResidentIncidentPhotosState
   Widget build(BuildContext context) {
     if (_photos.isEmpty) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.photo_library_outlined,
-                    color: Colors.blue.withOpacity(0.7), size: 20),
-                const SizedBox(width: 8),
-                Text(
-                  'Фото (${_photos.length})',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: theme.colorScheme.onSurface,
-                  ),
+    final cs = Theme.of(context).colorScheme;
+    return IosGlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              IosSquircleIcon(
+                icon: Icons.photo_library_rounded,
+                color: AppTheme.accent(context),
+                size: 30,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                'Фото (${_photos.length})',
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  color: cs.onSurface,
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 120,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _photos.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final photo = _photos[index];
-                  final thumbUrl = _fullUrl(
-                      photo['thumbnail_url'] as String? ??
-                          photo['url'] as String?);
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 118,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _photos.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (context, index) {
+                final photo = _photos[index];
+                final thumbUrl = _fullUrl(
+                  photo['thumbnail_url'] as String? ?? photo['url'] as String?,
+                );
 
-                  return GestureDetector(
-                    onTap: () => _openFullscreen(context, index),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Image.network(
-                        thumbUrl,
-                        width: 120,
-                        height: 120,
-                        fit: BoxFit.cover,
-                        loadingBuilder: (_, child, progress) {
-                          if (progress == null) return child;
-                          return Container(
-                            width: 120,
-                            height: 120,
-                            color: Colors.grey[900],
-                            child: const Center(
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          );
-                        },
-                        errorBuilder: (_, error, __) {
-                          debugPrint('[ResidentPhotos] Error loading: $error, URL: $thumbUrl');
-                          return Container(
-                            width: 120,
-                            height: 120,
-                            color: Colors.grey[800],
-                            child: const Icon(Icons.broken_image,
-                                color: Colors.grey),
-                          );
-                        },
+                return GestureDetector(
+                  onTap: () => _openFullscreen(context, index),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Image.network(
+                      thumbUrl,
+                      width: 118,
+                      height: 118,
+                      fit: BoxFit.cover,
+                      loadingBuilder: (_, child, progress) {
+                        if (progress == null) return child;
+                        return Container(
+                          width: 118,
+                          height: 118,
+                          color: AppTheme.subtleFill(context),
+                          child: const Center(
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        );
+                      },
+                      errorBuilder: (_, _, _) => Container(
+                        width: 118,
+                        height: 118,
+                        color: AppTheme.subtleFill(context),
+                        child: Icon(
+                          Icons.broken_image_outlined,
+                          color: cs.onSurface.withAlpha(110),
+                        ),
                       ),
                     ),
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 }
 
-// MARK: - Fullscreen Photo Viewer
-
-class _PhotoViewerScreen extends StatelessWidget {
+class _PhotoViewerScreen extends StatefulWidget {
   final List<String> urls;
   final int initialIndex;
 
   const _PhotoViewerScreen({required this.urls, required this.initialIndex});
+
+  @override
+  State<_PhotoViewerScreen> createState() => _PhotoViewerScreenState();
+}
+
+class _PhotoViewerScreenState extends State<_PhotoViewerScreen> {
+  late int _currentIndex;
+  late final PageController _pageController;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex;
+    _pageController = PageController(initialPage: widget.initialIndex);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -543,19 +520,22 @@ class _PhotoViewerScreen extends StatelessWidget {
         backgroundColor: Colors.transparent,
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
-        title: Text('${initialIndex + 1} / ${urls.length}',
-            style: const TextStyle(color: Colors.white)),
+        title: Text(
+          '${_currentIndex + 1} / ${widget.urls.length}',
+          style: const TextStyle(color: Colors.white),
+        ),
       ),
       body: PageView.builder(
-        controller: PageController(initialPage: initialIndex),
-        itemCount: urls.length,
+        controller: _pageController,
+        itemCount: widget.urls.length,
+        onPageChanged: (i) => setState(() => _currentIndex = i),
         itemBuilder: (_, index) {
           return Center(
             child: InteractiveViewer(
               child: Image.network(
-                urls[index],
+                widget.urls[index],
                 fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const Icon(
+                errorBuilder: (_, _, _) => const Icon(
                   Icons.broken_image,
                   color: Colors.white,
                   size: 64,

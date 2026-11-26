@@ -32,3 +32,5 @@ jobs:
         with:
           name: teploservicemap-msix
           path: build\windows\**\*.msix
+          retention-days: 1
+          overwrite: true

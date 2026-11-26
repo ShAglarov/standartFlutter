@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/api_models.dart';
@@ -22,13 +22,16 @@ class UserService {
     return users;
   }
 
-  /// Загрузка аватарки пользователя (POST /users/{id}/avatar)
-  Future<APIUserResponse> uploadAvatar(int userId, File imageFile) async {
-    final fileName = imageFile.path.split('/').last;
+  /// Загрузка аватарки пользователя из байтов (работает на Web, Mobile и Desktop)
+  Future<APIUserResponse> uploadAvatarBytes(
+    int userId,
+    Uint8List bytes, {
+    String filename = 'avatar.jpg',
+  }) async {
     final formData = FormData.fromMap({
-      'file': await MultipartFile.fromFile(
-        imageFile.path,
-        filename: fileName,
+      'file': MultipartFile.fromBytes(
+        bytes,
+        filename: filename.isNotEmpty ? filename : 'avatar.jpg',
       ),
     });
     final response = await _dio.post(

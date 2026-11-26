@@ -1,58 +1,45 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
+
 import '../services/server_manager.dart';
 import '../utils/app_theme.dart';
+import '../widgets/ios_ui.dart';
 import 'add_server_screen.dart';
-
-import 'package:flutter_slidable/flutter_slidable.dart';
 
 class ServerListScreen extends ConsumerWidget {
   const ServerListScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final serverState = ref.watch(serverStateProvider).value ?? ref.read(serverManagerProvider).state;
+    final serverState = ref.watch(serverStateProvider).value ??
+        ref.read(serverManagerProvider).state;
     final servers = serverState.servers;
     final activeId = serverState.activeServer?.id;
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       body: SafeArea(
         child: Column(
           children: [
-            // Header
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 12, 0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Выбор сервера',
-                    style: TextStyle(
-                      color: colorScheme.onSurface,
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.close, color: colorScheme.onSurface.withAlpha(140)),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
+            IosSheetHeader(
+              title: 'Выбор сервера',
+              subtitle: 'Адрес управляющей организации',
+              icon: Icons.dns_rounded,
+              iconColor: AppTheme.accent(context),
+              onClose: () => Navigator.pop(context),
             ),
-
-            const SizedBox(height: 8),
-
-            // Server list or empty state
             Expanded(
               child: servers.isEmpty
-                  ? _buildEmptyState(context)
+                  ? const IosEmptyState(
+                      icon: Icons.dns_outlined,
+                      title: 'Нет сохранённых серверов',
+                      subtitle:
+                          'Добавьте сервер организации для входа в личный кабинет',
+                    )
                   : ListView.builder(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 8),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                       itemCount: servers.length,
                       itemBuilder: (context, index) {
                         final server = servers[index];
@@ -73,62 +60,23 @@ class ServerListScreen extends ConsumerWidget {
                       },
                     ),
             ),
-
-            // Add button
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: SizedBox(
                 width: double.infinity,
-                height: 52,
-                child: ElevatedButton.icon(
+                height: 50,
+                child: FilledButton.icon(
                   onPressed: () => _openAddServer(context),
-                  icon: const Icon(Icons.add_circle, size: 22),
+                  icon: const Icon(Icons.add_rounded, size: 22),
                   label: const Text(
                     'Добавить сервер',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primaryBlue,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildEmptyState(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.dns_outlined, size: 48, color: colorScheme.onSurface.withAlpha(50)),
-          const SizedBox(height: 16),
-          Text(
-            'Нет сохранённых серверов',
-            style: TextStyle(
-              color: colorScheme.onSurface.withAlpha(100),
-              fontSize: 17,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Добавьте сервер теплоснабжающей\nорганизации для начала работы',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: colorScheme.onSurface.withAlpha(65),
-              fontSize: 14,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -149,42 +97,24 @@ class ServerListScreen extends ConsumerWidget {
     );
   }
 
-  void _confirmDelete(
-      BuildContext context, WidgetRef ref, ServerEntry server) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        title: Text('Удалить сервер?',
-            style: TextStyle(color: Theme.of(context).colorScheme.onSurface)),
-        content: Text(
-          '«${server.name}» будет удалён из списка.',
-          style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(180)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
-          ),
-          TextButton(
-            onPressed: () {
-              ref
-                  .read(serverManagerProvider)
-                  .deleteServer(server.id);
-              Navigator.pop(ctx);
-            },
-            child: const Text('Удалить',
-                style: TextStyle(color: AppTheme.errorRed)),
-          ),
-        ],
-      ),
+  Future<void> _confirmDelete(
+    BuildContext context,
+    WidgetRef ref,
+    ServerEntry server,
+  ) async {
+    final ok = await showIosConfirmDialog(
+      context,
+      title: 'Удалить сервер?',
+      message: '«${server.name}» будет удалён из списка.',
+      confirmLabel: 'Удалить',
+      isDestructive: true,
+      icon: Icons.delete_outline_rounded,
     );
+    if (ok) {
+      ref.read(serverManagerProvider).deleteServer(server.id);
+    }
   }
 }
-
-// ============================================================
-// Server Tile (with Slidable swipe actions)
-// ============================================================
 
 class _ServerTile extends StatelessWidget {
   final ServerEntry server;
@@ -203,112 +133,90 @@ class _ServerTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
+    final cs = Theme.of(context).colorScheme;
+    final green = AppTheme.green(context);
+    final accent = AppTheme.accent(context);
+
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 10),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppTheme.cardCornerRadius),
         child: Slidable(
           key: ValueKey(server.id),
           endActionPane: ActionPane(
             motion: const BehindMotion(),
-            extentRatio: 0.5,
+            extentRatio: 0.48,
             children: [
-              // Изменить (оранжевый)
               CustomSlidableAction(
                 onPressed: (_) => onEdit(),
-                backgroundColor: Colors.orange,
+                backgroundColor: AppTheme.orange(context),
                 foregroundColor: Colors.white,
                 child: const Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.edit, size: 22),
-                    SizedBox(height: 4),
+                    Icon(Icons.edit_rounded, size: 20),
+                    SizedBox(height: 3),
                     Text('Изменить',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        style: TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.w600)),
                   ],
                 ),
               ),
-              // Удалить (красный)
               CustomSlidableAction(
                 onPressed: (_) => onDelete(),
-                backgroundColor: AppTheme.errorRed,
+                backgroundColor: AppTheme.red(context),
                 foregroundColor: Colors.white,
                 child: const Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.delete, size: 22),
-                    SizedBox(height: 4),
+                    Icon(Icons.delete_rounded, size: 20),
+                    SizedBox(height: 3),
                     Text('Удалить',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        style: TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.w600)),
                   ],
                 ),
               ),
             ],
           ),
-          child: Material(
-            color: isActive
-                ? AppTheme.primaryBlue.withOpacity(0.12)
-                : colorScheme.surface,
-            child: InkWell(
-              onTap: onTap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                child: Row(
-                  children: [
-                    // Icon
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: isActive
-                            ? AppTheme.successGreen.withOpacity(0.15)
-                            : AppTheme.primaryBlue.withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Icon(
-                        Icons.dns_outlined,
-                        size: 20,
-                        color: isActive
-                            ? AppTheme.successGreen
-                            : AppTheme.primaryBlue,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-
-                    // Name + URL
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            server.name,
-                            style: TextStyle(
-                              color: colorScheme.onSurface,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            server.displayURL,
-                            style: TextStyle(
-                              color: colorScheme.onSurface.withAlpha(140),
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    // Checkmark for active server
-                    if (isActive)
-                      const Icon(Icons.check_circle,
-                          color: AppTheme.successGreen, size: 24),
-                  ],
+          child: IosGlassCard(
+            tintColor: isActive ? accent : null,
+            onTap: onTap,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                IosSquircleIcon(
+                  icon: Icons.dns_rounded,
+                  color: isActive ? green : accent,
+                  size: 38,
                 ),
-              ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        server.name,
+                        style: TextStyle(
+                          color: cs.onSurface,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        server.displayURL,
+                        style: TextStyle(
+                          color: cs.onSurface.withAlpha(135),
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (isActive)
+                  Icon(Icons.check_circle_rounded, color: green, size: 22),
+              ],
             ),
           ),
         ),
@@ -316,4 +224,3 @@ class _ServerTile extends StatelessWidget {
     );
   }
 }
-

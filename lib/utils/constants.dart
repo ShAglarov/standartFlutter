@@ -1,12 +1,14 @@
+import '../services/server_manager.dart';
+
 class AppConstants {
   // ============================================================
   // Dynamic server URLs — обновляются при смене сервера
   // ============================================================
   
-  /// Текущий baseUrl. По умолчанию дефолтный продакшн-сервер.
+  /// Текущий baseUrl. По умолчанию дефолтный продакшн-сервер (на Web — same-origin).
   /// Обновляется из ServerManager при инициализации и смене сервера.
-  static String baseUrl = 'https://api.teploservis05.ru/api/v1';
-  static String wsBaseUrl = 'wss://api.teploservis05.ru/api/v1/sync/ws';
+  static String baseUrl = ServerManagerNotifier.defaultBaseUrlForPlatform();
+  static String wsBaseUrl = ServerManagerNotifier.defaultWsBaseUrlForPlatform();
   
   // Auth Endpoints (ensure they start with a slash)
   static const String login = '/auth/login';

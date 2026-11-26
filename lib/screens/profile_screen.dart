@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +14,7 @@ import '../services/user_service.dart';
 import '../services/avatar_cache_service.dart';
 import '../services/permission_service.dart';
 import '../utils/app_theme.dart';
+import '../utils/platform_info.dart';
 import '../widgets/user_avatar_widget.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -173,9 +173,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         await avatarService.invalidateAvatar(user.avatarUrl!);
       }
 
-      final updatedUser = await userService.uploadAvatar(
+      final bytes = await picked.readAsBytes();
+      final updatedUser = await userService.uploadAvatarBytes(
         user.id,
-        File(picked.path),
+        bytes,
+        filename: picked.name,
       );
 
       // Инвалидируем новый URL тоже (чтобы перезагрузить)
@@ -212,11 +214,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       return '${_deviceInfo!.deviceModel} (${_deviceInfo!.deviceOs})';
     }
     // Fallback — generic имена
-    if (Platform.isIOS) return 'iPhone';
-    if (Platform.isAndroid) return 'Android';
-    if (Platform.isMacOS) return 'macOS';
-    if (Platform.isWindows) return 'Windows';
-    if (Platform.isLinux) return 'Linux';
+    if (AppPlatform.isWeb) return 'Web';
+    if (AppPlatform.isIOS) return 'iPhone';
+    if (AppPlatform.isAndroid) return 'Android';
+    if (AppPlatform.isMacOS) return 'macOS';
+    if (AppPlatform.isWindows) return 'Windows';
+    if (AppPlatform.isLinux) return 'Linux';
     return 'Устройство';
   }
 

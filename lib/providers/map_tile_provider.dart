@@ -1,5 +1,5 @@
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import '../services/secure_storage_service.dart';
 import 'theme_provider.dart';
 
 part 'map_tile_provider.g.dart';
@@ -135,11 +135,7 @@ const String _mapTileStorageKey = 'map_tile_source';
 
 @riverpod
 class MapTileSourceNotifier extends _$MapTileSourceNotifier {
-  static const _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(),
-    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
-    mOptions: MacOsOptions(accessibility: KeychainAccessibility.first_unlock),
-  );
+  static const _storage = appSecureStorage;
 
   @override
   MapTileSource build() {

@@ -10,6 +10,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
 
   cupertino_icons: ^1.0.8
   dio: ^5.9.1
@@ -38,6 +40,7 @@ dependencies:
   windows_notification: ^1.1.2
   url_launcher: ^6.3.1
   cached_network_image: ^3.4.1
+  flutter_cache_manager: ^3.4.1
   shared_preferences: ^2.3.0
   device_info_plus: ^11.3.3
 
@@ -48,8 +51,9 @@ dependencies:
   qr_flutter: ^4.1.0
   share_plus: ^12.0.2
   # Нужен FileExportHelper: на десктопе чек сохраняется диалогом
-  # «Сохранить как», на телефоне уходит в share sheet.
+  # «Сохранить как», на телефоне уходит в share sheet, на Web скачивается Blob.
   file_picker: ^11.0.3
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:

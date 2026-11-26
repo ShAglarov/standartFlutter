@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1432,7 +1431,8 @@ class UserProfileScreen extends ConsumerWidget {
     try {
       final dio = ref.read(dioProvider);
       final userService = UserService(dio);
-      await userService.uploadAvatar(user.id, File(picked.path));
+      final bytes = await picked.readAsBytes();
+      await userService.uploadAvatarBytes(user.id, bytes, filename: picked.name);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Аватар обновлён')),

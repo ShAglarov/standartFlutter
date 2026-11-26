@@ -1,9 +1,6 @@
-import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:path/path.dart' as p;
+import 'connection.dart';
 
 part 'database.g.dart';
 
@@ -354,7 +351,7 @@ class SyncMetadata extends Table {
   SyncMetadata,
 ])
 class AppDatabase extends _$AppDatabase {
-  AppDatabase() : super(_openConnection());
+  AppDatabase() : super(openAppDatabaseConnection());
 
   @override
   int get schemaVersion => 13;
@@ -379,14 +376,3 @@ final databaseProvider = Provider<AppDatabase>((ref) {
   ref.onDispose(() => db.close());
   return db;
 });
-
-LazyDatabase _openConnection() {
-  return LazyDatabase(() async {
-    final dbFolder = await getApplicationDocumentsDirectory();
-    final file = File(p.join(dbFolder.path, 'db.sqlite'));
-    return NativeDatabase.createInBackground(file, setup: (db) {
-      // Enable Write-Ahead Logging to prevent SQLite lockups during concurrent read/writes
-      db.execute('PRAGMA journal_mode=WAL;');
-    });
-  });
-}
