@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/incident_models.dart';
+import '../models/resident_account_profile_models.dart';
 import '../models/resident_models.dart';
 import '../services/realtime_service.dart';
 import '../services/resident_auth_service.dart';
@@ -98,6 +99,10 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
   int _selectedTab = 0; // 0 = Активные, 1 = Завершённые
   bool _openingReceipt = false;
 
+  // Статус профиля лицевого счёта (для карточки «Мои данные и документы»)
+  String? _ownerProfileStatus;
+  String? _ownerProfileComment;
+
   // Координатор срочных объявлений: гарантированный показ на каждом входе/запуске
   // и при возврате из фона (с анти-спам интервалом 45 секунд).
   int _activeAnnouncementsCount = 0;
@@ -110,6 +115,7 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadProfile();
+    _loadOwnerProfileStatus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkAndShowAnnouncements(force: true);
     });
@@ -205,10 +211,24 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
     } catch (_) {}
   }
 
+  Future<void> _loadOwnerProfileStatus() async {
+    try {
+      final bundle = await ref
+          .read(residentCabinetServiceProvider)
+          .getProfileBundle();
+      if (!mounted) return;
+      setState(() {
+        _ownerProfileStatus = bundle?.profile.reviewStatus;
+        _ownerProfileComment = bundle?.profile.adminComment;
+      });
+    } catch (_) {}
+  }
+
   Future<void> _refreshAll() async {
     ref.invalidate(residentIncidentsProvider);
     ref.invalidate(residentDebtProvider);
     await _loadProfile();
+    await _loadOwnerProfileStatus();
   }
 
   @override
@@ -345,17 +365,35 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
                     child: IosGlassCard(
                       child: IosNavTile(
                         icon: Icons.badge_rounded,
-                        iconColor: AppTheme.accent(context),
+                        iconColor: _ownerProfileStatus == 'needs_correction'
+                            ? AppTheme.red(context)
+                            : AppTheme.accent(context),
                         title: 'Мои данные и документы',
-                        subtitle:
-                            'Профиль лицевого счёта для начислений, справок и ГИС ЖКХ',
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                const ResidentAccountProfileScreen(),
-                          ),
-                        ),
+                        subtitle: (_ownerProfileStatus == 'needs_correction' &&
+                                _ownerProfileComment != null &&
+                                _ownerProfileComment!.isNotEmpty)
+                            ? 'Уточнение от УК: $_ownerProfileComment'
+                            : 'Профиль лицевого счёта для начислений, справок и ГИС ЖКХ',
+                        trailing: _ownerProfileStatus != null
+                            ? IosStatusPill(
+                                label: residentProfileStatusLabel(
+                                    _ownerProfileStatus!),
+                                color: residentProfileStatusColor(
+                                    _ownerProfileStatus!),
+                                showDot: _ownerProfileStatus == 'needs_correction' ||
+                                    _ownerProfileStatus == 'draft',
+                              )
+                            : null,
+                        onTap: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const ResidentAccountProfileScreen(),
+                            ),
+                          );
+                          if (mounted) _loadOwnerProfileStatus();
+                        },
                       ),
                     ),
                   ),
