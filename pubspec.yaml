@@ -46,8 +46,9 @@ dependencies:
 
   # Чек об оплате: диалог с QR и PDF «как в кассе». Версии совпадают с
   # teploservice_flutter — чек собирается тем же кодом, и расхождение
-  # версий pdf/qr дало бы два разных документа.
+  # версий pdf/printing/qr дало бы два разных документа.
   pdf: ^3.12.0
+  printing: ^5.14.2
   qr_flutter: ^4.1.0
   share_plus: ^12.0.2
   # Нужен FileExportHelper: на десктопе чек сохраняется диалогом
@@ -71,9 +72,10 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    # Шрифт для PDF-чека: пакет pdf не умеет кириллицу встроенными
-    # шрифтами — без этого файла в чеке вместо текста пустые квадраты.
+    # Шрифты для PDF-чека: пакет pdf не умеет кириллицу встроенными
+    # шрифтами — без этих файлов в чеке вместо текста пустые квадраты.
     - assets/fonts/Roboto-Regular.ttf
+    - assets/fonts/Roboto-Bold.ttf
 
 msix_config:
   display_name: "TeploserviseMap"

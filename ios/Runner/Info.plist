@@ -57,6 +57,15 @@
 	<string>Приложение использует местоположение в фоновом режиме для отслеживания вашей позиции на маршруте.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>Приложение использует местоположение для отображения вашей позиции на карте.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Доступ к локальной сети требуется для поиска и подключения к принтерам AirPrint при печати чеков и квитанций.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ipp._tcp</string>
+		<string>_ipps._tcp</string>
+		<string>_print._sub._ipp._tcp</string>
+		<string>_airprint._tcp</string>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
