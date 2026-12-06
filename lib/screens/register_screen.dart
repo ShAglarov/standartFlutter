@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import '../services/secure_storage_service.dart';
 import '../utils/app_theme.dart';
 import '../utils/qr_invite_link.dart';
 import '../utils/russian_email_validator.dart';
+import '../utils/russian_phone_formatter.dart';
 import '../widgets/ios_ui.dart';
 
 /// Экран закрытой регистрации жильца строго по персональному QR-коду с чека/квитанции
@@ -50,6 +52,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
   bool _rememberCredentials = true;
+  bool _attemptedSubmit = false;
   bool _submitting = false;
   String? _submitError;
 
@@ -57,6 +60,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   bool _submitted = false;
   String _submittedMessage = '';
   String _submittedEmail = '';
+  String _submittedPhone = '';
   bool _checkingApproval = false;
   String? _checkStatusNotice;
 
@@ -71,6 +75,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.inviteToken != widget.inviteToken) {
       _submitted = false;
+      _attemptedSubmit = false;
+      _submittedPhone = '';
       _submitError = null;
       _checkStatusNotice = null;
       _loadInvite();
@@ -115,7 +121,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         final msg = (info.message != null && info.message!.isNotEmpty)
             ? info.message!
             : 'Эта квартира уже зарегистрирована в личном кабинете. '
-                'Войдите по электронной почте и паролю.';
+                'Войдите по электронной почте или номеру телефона и паролю.';
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _returnToLogin(notice: msg);
         });
@@ -163,23 +169,15 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     return null;
   }
 
-  String? _validatePhone(String? value) {
-    final v = (value ?? '').trim();
-    if (v.isEmpty) return 'Укажите номер телефона';
-    final digits = v.replaceAll(RegExp(r'[\s\-\(\)\+]'), '');
-    if (!RegExp(r'^[78]?\d{10}$').hasMatch(digits) &&
-        !RegExp(r'^[1-9]\d{6,14}$').hasMatch(digits)) {
-      return 'Некорректный номер телефона';
-    }
-    return null;
-  }
-
   Future<void> _submit() async {
     if (_submitting) return;
     final invite = _invite;
     if (invite == null || !invite.canRegister) return;
 
-    setState(() => _submitError = null);
+    setState(() {
+      _submitError = null;
+      _attemptedSubmit = true;
+    });
 
     if (!_formKey.currentState!.validate()) {
       return;
@@ -196,18 +194,21 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       final svc = ref.read(residentAuthServiceProvider);
       final storage = ref.read(secureStorageServiceProvider);
       final normalizedEmail = RussianEmailValidator.normalize(_emailCtrl.text);
+      final formattedPhone = formatRussianPhone(_phoneCtrl.text);
       final password = _passwordCtrl.text;
 
       final resp = await svc.registerResident(
         qrInviteToken: widget.inviteToken,
         fullName: _fullNameCtrl.text.trim(),
         email: normalizedEmail,
-        phoneNumber: _phoneCtrl.text.trim(),
+        phoneNumber: formattedPhone,
         password: password,
       );
 
       final loginId =
           (resp['email'] ?? resp['username'] ?? normalizedEmail).toString().trim();
+      final savedPhone =
+          (resp['phone_number'] ?? formattedPhone).toString().trim();
       if (_rememberCredentials) {
         await storage.saveRememberedCredentials(
           username: loginId.isNotEmpty ? loginId : normalizedEmail,
@@ -215,13 +216,16 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           rememberMe: true,
         );
       }
-      TextInput.finishAutofillContext(shouldSave: _rememberCredentials);
+      if (!kIsWeb) {
+        TextInput.finishAutofillContext(shouldSave: _rememberCredentials);
+      }
 
       if (!mounted) return;
       setState(() {
         _submitting = false;
         _submitted = true;
         _submittedEmail = loginId.isNotEmpty ? loginId : normalizedEmail;
+        _submittedPhone = savedPhone;
         _submittedMessage = (resp['message'] ??
                 'Заявка на регистрацию отправлена администратору управляющей компании. '
                     'После подтверждения вы сможете войти в кабинет.')
@@ -310,7 +314,14 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final accent = AppTheme.accent(context);
 
+    final showFormTopAligned = !_loadingInvite &&
+        _invite != null &&
+        _invite!.valid &&
+        _invite!.canRegister &&
+        !_submitted;
+
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
@@ -345,12 +356,25 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             ),
           ),
           SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: _buildBody(context, cs, accent),
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight > 36
+                        ? constraints.maxHeight - 36
+                        : 0,
+                  ),
+                  child: Align(
+                    alignment: showFormTopAligned
+                        ? Alignment.topCenter
+                        : Alignment.center,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 480),
+                      child: _buildBody(context, cs, accent),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -757,7 +781,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Ваш логин (Email): $_submittedEmail',
+                  _submittedPhone.isNotEmpty
+                      ? 'Логин для входа: $_submittedEmail или $_submittedPhone'
+                      : 'Логин для входа: $_submittedEmail',
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
@@ -873,273 +899,336 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     ResidentInviteInfo invite,
   ) {
     final red = AppTheme.red(context);
-    final emailText = _emailCtrl.text.trim();
-    final emailSyncError =
-        emailText.isNotEmpty ? RussianEmailValidator.validate(emailText) : null;
-    final visibleEmailError =
-        emailText.contains('@') ? emailSyncError : null;
-    final canSubmit = !_submitting && emailSyncError == null;
+    final inputStyle = TextStyle(color: cs.onSurface, fontSize: 16);
 
-    return AutofillGroup(
-      child: Form(
-        key: _formKey,
-        autovalidateMode: AutovalidateMode.onUserInteraction,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // 1. Закреплённые данные квартиры из QR-кода чека (только чтение)
+    final formWidget = Form(
+      key: _formKey,
+      autovalidateMode: _attemptedSubmit
+          ? AutovalidateMode.onUserInteraction
+          : AutovalidateMode.disabled,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Закреплённые данные квартиры из QR-кода чека (только чтение)
+          IosGlassCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildReadOnlySummaryBox(context, cs, accent, invite),
+                const SizedBox(height: 10),
+                Text(
+                  'После отправки заявки администратор УК сверит ФИО и подтвердит доступ к вашему лицевому счёту. '
+                  'Принимаются только российские почтовые сервисы (.ru, .рф, mail.ru, yandex.ru, rambler.ru, vk.ru и др.).',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: cs.onSurface.withAlpha(170),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          if (_submitError != null) ...[
             IosGlassCard(
-              padding: const EdgeInsets.all(14),
-              child: Column(
+              padding: const EdgeInsets.all(12),
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildReadOnlySummaryBox(context, cs, accent, invite),
-                  const SizedBox(height: 10),
-                  Text(
-                    'После отправки заявки администратор УК сверит ФИО и подтвердит доступ к вашему лицевому счёту. '
-                    'Принимаются только российские почтовые сервисы (.ru, .рф, mail.ru, yandex.ru, rambler.ru, vk.ru и др.).',
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.35,
-                      color: cs.onSurface.withAlpha(170),
+                  Icon(Icons.error_outline_rounded, color: red, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _submitError!,
+                      style: TextStyle(
+                        color: red,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
+          ],
 
-            if (_submitError != null) ...[
-              IosGlassCard(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(Icons.error_outline_rounded, color: red, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
+          // 2. Личные данные, телефон, российская почта и пароль
+          IosGlassCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Ваши данные для входа',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: cs.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Отдельный логин придумывать не нужно — для входа в «Кабинет жильца» используйте ваш номер телефона или Email и пароль ниже.',
+                  key: const Key('register_login_credentials_note'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: cs.onSurface.withAlpha(170),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('register_fullname_field'),
+                  controller: _fullNameCtrl,
+                  enabled: !_submitting,
+                  style: inputStyle,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.next,
+                  autofillHints: kIsWeb ? null : const [AutofillHints.name],
+                  decoration: _fieldDecoration(
+                    cs,
+                    label: 'ФИО собственника / жильца *',
+                    hint: 'Иванов Иван Иванович',
+                    icon: Icons.person_outline_rounded,
+                  ),
+                  validator: (v) {
+                    final trimmed = (v ?? '').trim();
+                    if (trimmed.isEmpty) return 'Укажите ФИО';
+                    if (trimmed.length < 3) return 'Минимум 3 символа';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('register_phone_field'),
+                  controller: _phoneCtrl,
+                  enabled: !_submitting,
+                  style: inputStyle,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.next,
+                  autofillHints:
+                      kIsWeb ? null : const [AutofillHints.telephoneNumber],
+                  inputFormatters: const [RussianPhoneInputFormatter()],
+                  decoration: _fieldDecoration(
+                    cs,
+                    label: 'Номер телефона *',
+                    hint: '+7 (988) 453-35-56',
+                    helperText:
+                        'Введите с 8 (8988...) или 10 цифр (988...) — код +7 подставится автоматически. По телефону можно входить в кабинет.',
+                    icon: Icons.phone_outlined,
+                  ),
+                  validator: validateRussianPhone,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('register_email_field'),
+                  controller: _emailCtrl,
+                  enabled: !_submitting,
+                  style: inputStyle,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  autocorrect: false,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  autofillHints: kIsWeb
+                      ? null
+                      : const [
+                          AutofillHints.email,
+                          AutofillHints.username,
+                        ],
+                  decoration: _fieldDecoration(
+                    cs,
+                    label: 'Российская почта (Email) *',
+                    hint: 'ivanov@mail.ru или yandex.ru',
+                    helperText:
+                        'Только российские сервисы: mail.ru, yandex.ru, bk.ru, rambler.ru, vk.ru, .ru / .рф',
+                    icon: Icons.email_outlined,
+                  ),
+                  validator: RussianEmailValidator.validate,
+                ),
+                // Точечная подсветка зарубежной почты без setState всей формы
+                // (не сбивает фокус и экранную клавиатуру на мобильном Web).
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _emailCtrl,
+                  builder: (context, value, _) {
+                    final trimmed = value.text.trim();
+                    final err = trimmed.contains('@')
+                        ? RussianEmailValidator.validate(trimmed)
+                        : null;
+                    if (err == null) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 6, left: 12, right: 8),
                       child: Text(
-                        _submitError!,
+                        err,
+                        key: const Key('register_email_inline_error'),
                         style: TextStyle(
                           color: red,
-                          fontSize: 13,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                    ),
-                  ],
+                    );
+                  },
                 ),
-              ),
-              const SizedBox(height: 12),
-            ],
-
-            // 2. Личные данные, российская почта и пароль
-            IosGlassCard(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Ваши данные для входа',
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('register_password_field'),
+                  controller: _passwordCtrl,
+                  enabled: !_submitting,
+                  style: inputStyle,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  obscureText: _obscurePassword,
+                  textInputAction: TextInputAction.next,
+                  autofillHints:
+                      kIsWeb ? null : const [AutofillHints.newPassword],
+                  decoration: _fieldDecoration(
+                    cs,
+                    label: 'Пароль *',
+                    hint: 'Минимум 8 символов (буквы и цифры)',
+                    icon: Icons.lock_outline_rounded,
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        _obscurePassword
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 20,
+                      ),
+                      onPressed: () => setState(
+                        () => _obscurePassword = !_obscurePassword,
+                      ),
+                    ),
+                  ),
+                  validator: _validatePassword,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('register_confirm_password_field'),
+                  controller: _confirmPasswordCtrl,
+                  enabled: !_submitting,
+                  style: inputStyle,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  obscureText: _obscureConfirm,
+                  textInputAction: TextInputAction.done,
+                  autofillHints:
+                      kIsWeb ? null : const [AutofillHints.newPassword],
+                  onFieldSubmitted: (_) {
+                    final emailText = _emailCtrl.text.trim();
+                    final emailErr = emailText.isNotEmpty
+                        ? RussianEmailValidator.validate(emailText)
+                        : null;
+                    if (!_submitting && emailErr == null) _submit();
+                  },
+                  decoration: _fieldDecoration(
+                    cs,
+                    label: 'Повторите пароль *',
+                    icon: Icons.lock_reset_rounded,
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        _obscureConfirm
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 20,
+                      ),
+                      onPressed: () => setState(
+                        () => _obscureConfirm = !_obscureConfirm,
+                      ),
+                    ),
+                  ),
+                  validator: (v) {
+                    if ((v ?? '').isEmpty) return 'Повторите пароль';
+                    if (v != _passwordCtrl.text) return 'Пароли не совпадают';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile.adaptive(
+                  key: const Key('register_remember_switch'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: _rememberCredentials,
+                  onChanged: _submitting
+                      ? null
+                      : (v) => setState(() => _rememberCredentials = v),
+                  title: Text(
+                    'Запомнить вход',
                     style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
                       color: cs.onSurface,
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    key: const Key('register_fullname_field'),
-                    controller: _fullNameCtrl,
-                    enabled: !_submitting,
-                    textCapitalization: TextCapitalization.words,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [AutofillHints.name],
-                    decoration: _fieldDecoration(
-                      cs,
-                      label: 'ФИО собственника / жильца *',
-                      hint: 'Иванов Иван Иванович',
-                      icon: Icons.person_outline_rounded,
+                  subtitle: Text(
+                    'Сохранить логин и пароль для быстрого входа после подтверждения',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: cs.onSurface.withAlpha(140),
                     ),
-                    validator: (v) {
-                      final trimmed = (v ?? '').trim();
-                      if (trimmed.isEmpty) return 'Укажите ФИО';
-                      if (trimmed.length < 3) return 'Минимум 3 символа';
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    key: const Key('register_phone_field'),
-                    controller: _phoneCtrl,
-                    enabled: !_submitting,
-                    keyboardType: TextInputType.phone,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [AutofillHints.telephoneNumber],
-                    decoration: _fieldDecoration(
-                      cs,
-                      label: 'Телефон *',
-                      hint: '+7 (999) 123-45-67',
-                      icon: Icons.phone_outlined,
-                    ),
-                    validator: _validatePhone,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    key: const Key('register_email_field'),
-                    controller: _emailCtrl,
-                    enabled: !_submitting,
-                    autocorrect: false,
-                    keyboardType: TextInputType.emailAddress,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [
-                      AutofillHints.email,
-                      AutofillHints.username,
-                    ],
-                    onChanged: (_) => setState(() {}),
-                    decoration: _fieldDecoration(
-                      cs,
-                      label: 'Российская почта (Email) *',
-                      hint: 'ivanov@mail.ru или yandex.ru',
-                      helperText:
-                          'Только российские сервисы: mail.ru, yandex.ru, bk.ru, rambler.ru, vk.ru, .ru / .рф',
-                      errorText: visibleEmailError,
-                      icon: Icons.email_outlined,
-                    ),
-                    validator: RussianEmailValidator.validate,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    key: const Key('register_password_field'),
-                    controller: _passwordCtrl,
-                    enabled: !_submitting,
-                    obscureText: _obscurePassword,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [AutofillHints.newPassword],
-                    decoration: _fieldDecoration(
-                      cs,
-                      label: 'Пароль *',
-                      hint: 'Минимум 8 символов (буквы и цифры)',
-                      icon: Icons.lock_outline_rounded,
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          _obscurePassword
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                          size: 20,
-                        ),
-                        onPressed: () => setState(
-                          () => _obscurePassword = !_obscurePassword,
-                        ),
-                      ),
-                    ),
-                    validator: _validatePassword,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    key: const Key('register_confirm_password_field'),
-                    controller: _confirmPasswordCtrl,
-                    enabled: !_submitting,
-                    obscureText: _obscureConfirm,
-                    textInputAction: TextInputAction.done,
-                    autofillHints: const [AutofillHints.newPassword],
-                    onFieldSubmitted: (_) {
-                      if (canSubmit) _submit();
-                    },
-                    decoration: _fieldDecoration(
-                      cs,
-                      label: 'Повторите пароль *',
-                      icon: Icons.lock_reset_rounded,
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          _obscureConfirm
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                          size: 20,
-                        ),
-                        onPressed: () => setState(
-                          () => _obscureConfirm = !_obscureConfirm,
-                        ),
-                      ),
-                    ),
-                    validator: (v) {
-                      if ((v ?? '').isEmpty) return 'Повторите пароль';
-                      if (v != _passwordCtrl.text) return 'Пароли не совпадают';
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile.adaptive(
-                    key: const Key('register_remember_switch'),
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    value: _rememberCredentials,
-                    onChanged: _submitting
-                        ? null
-                        : (v) => setState(() => _rememberCredentials = v),
-                    title: Text(
-                      'Запомнить вход',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: cs.onSurface,
-                      ),
-                    ),
-                    subtitle: Text(
-                      'Сохранить логин и пароль для быстрого входа после подтверждения',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: cs.onSurface.withAlpha(140),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            SizedBox(
-              height: 52,
-              child: FilledButton(
-                key: const Key('register_submit_btn'),
-                onPressed: canSubmit ? _submit : null,
-                style: FilledButton.styleFrom(
-                  backgroundColor: accent,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
                   ),
                 ),
-                child: _submitting
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : Text(
-                        emailSyncError != null
-                            ? 'Укажите российскую почту'
-                            : 'Отправить заявку в УК',
-                        style: const TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-              ),
+              ],
             ),
-            const SizedBox(height: 10),
-            TextButton(
-              key: const Key('register_switch_to_login_btn'),
-              onPressed: _submitting ? null : () => _returnToLogin(),
-              child: const Text('Уже есть аккаунт? Войти'),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 16),
+
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _emailCtrl,
+            builder: (context, value, _) {
+              final emailText = value.text.trim();
+              final emailSyncError = emailText.isNotEmpty
+                  ? RussianEmailValidator.validate(emailText)
+                  : null;
+              final canSubmit = !_submitting && emailSyncError == null;
+              return SizedBox(
+                height: 52,
+                child: FilledButton(
+                  key: const Key('register_submit_btn'),
+                  onPressed: canSubmit ? _submit : null,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          emailSyncError != null
+                              ? 'Укажите российскую почту'
+                              : 'Отправить заявку в УК',
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          TextButton(
+            key: const Key('register_switch_to_login_btn'),
+            onPressed: _submitting ? null : () => _returnToLogin(),
+            child: const Text('Уже есть аккаунт? Войти'),
+          ),
+        ],
       ),
     );
+
+    // На Web обходим AutofillGroup: скрытый DOM <form> ломает фокус и
+    // открытие экранной клавиатуры в мобильных Safari и Chrome.
+    return kIsWeb ? formWidget : AutofillGroup(child: formWidget);
   }
 
   InputDecoration _fieldDecoration(
@@ -1156,7 +1245,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       labelText: label,
       hintText: hint,
       helperText: helperText,
-      helperMaxLines: 2,
+      helperMaxLines: 3,
       errorText: errorText,
       errorMaxLines: 3,
       isDense: true,

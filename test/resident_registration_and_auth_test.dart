@@ -9,6 +9,7 @@ import 'package:teploservice_flutter/services/secure_storage_service.dart';
 import 'package:teploservice_flutter/services/server_manager.dart';
 import 'package:teploservice_flutter/utils/qr_invite_link.dart';
 import 'package:teploservice_flutter/utils/russian_email_validator.dart';
+import 'package:teploservice_flutter/utils/russian_phone_formatter.dart';
 
 class _InMemorySecureStorage extends SecureStorageService {
   final Map<String, String> _mem = {};
@@ -118,6 +119,7 @@ class _FakeResidentAuthService extends ResidentAuthService {
     return {
       'id': 501,
       'email': email,
+      'phone_number': phoneNumber,
       'organization_name': 'ООО «УК-18»',
       'address': 'ул. Гамидова, д. 18',
       'apartment': '12',
@@ -250,6 +252,64 @@ void main() {
     });
   });
 
+  group('RussianPhoneInputFormatter', () {
+    const formatter = RussianPhoneInputFormatter();
+
+    TextEditingValue applyEdit(TextEditingValue oldVal, String newText, {int? cursor}) {
+      return formatter.formatEditUpdate(
+        oldVal,
+        TextEditingValue(
+          text: newText,
+          selection: TextSelection.collapsed(offset: cursor ?? newText.length),
+        ),
+      );
+    }
+
+    test('converts leading 8 and 10-digit input into +7 (XXX) XXX-XX-XX', () {
+      expect(formatRussianPhone('89884533556'), '+7 (988) 453-35-56');
+      expect(formatRussianPhone('9884533556'), '+7 (988) 453-35-56');
+      expect(formatRussianPhone('+79884533556'), '+7 (988) 453-35-56');
+      expect(formatRussianPhone('79884533556'), '+7 (988) 453-35-56');
+      expect(formatRussianPhone('8 (988) 453-35-56'), '+7 (988) 453-35-56');
+      expect(formatRussianPhone('+7 (872) 200-00-00'), '+7 (872) 200-00-00');
+
+      expect(validateRussianPhone('+7 (988) 453-35-56'), isNull);
+      expect(validateRussianPhone('89884533556'), isNull);
+      expect(validateRussianPhone('9884533556'), isNull);
+      expect(validateRussianPhone('98845'), isNotNull);
+      expect(validateRussianPhone(''), isNotNull);
+    });
+
+    test('formats character-by-character starting with 8 or 9 and backspaces cleanly to empty', () {
+      // Начинаем с 8: 8 -> +7, далее 9884533556 -> +7 (988) 453-35-56
+      var val = TextEditingValue.empty;
+      for (final ch in '89884533556'.split('')) {
+        val = applyEdit(val, '${val.text}$ch');
+      }
+      expect(val.text, '+7 (988) 453-35-56');
+      expect(val.selection.baseOffset, val.text.length);
+
+      // Начинаем сразу с 9: 9 -> +7 (9, далее 884533556 -> +7 (988) 453-35-56
+      val = TextEditingValue.empty;
+      val = applyEdit(val, '9');
+      expect(val.text, '+7 (9');
+      expect(val.selection.baseOffset, 5);
+      for (final ch in '884533556'.split('')) {
+        val = applyEdit(val, '${val.text}$ch');
+      }
+      expect(val.text, '+7 (988) 453-35-56');
+
+      // Backspace до самого пустого поля без застревания на +7 или разделителях
+      var safety = 0;
+      while (val.text.isNotEmpty && safety < 30) {
+        val = applyEdit(val, val.text.substring(0, val.text.length - 1));
+        safety++;
+      }
+      expect(val.text, '');
+      expect(safety, lessThan(20));
+    });
+  });
+
   testWidgets('RegisterScreen shows read-only QR account data, blocks foreign email and submits only QR token + personal fields',
       (tester) async {
     tester.view.physicalSize = const Size(1000, 1400);
@@ -282,6 +342,12 @@ void main() {
     expect(find.byKey(const Key('register_org_dropdown')), findsNothing);
     expect(find.byKey(const Key('register_house_picker')), findsNothing);
     expect(find.byKey(const Key('register_apartment_field')), findsNothing);
+    // Подсказка про вход по телефону или Email и разъяснение формата номера телефона
+    expect(find.byKey(const Key('register_login_credentials_note')), findsOneWidget);
+    expect(
+      find.textContaining('код +7 подставится автоматически'),
+      findsOneWidget,
+    );
 
     // Вводим зарубежную почту — кнопка отправки синхронно блокируется
     await tester.enterText(
@@ -295,6 +361,7 @@ void main() {
     );
     expect(blockedBtn.onPressed, isNull);
     expect(find.text('Укажите российскую почту'), findsOneWidget);
+    expect(find.byKey(const Key('register_email_inline_error')), findsOneWidget);
 
     // Меняем на российскую почту — кнопка сразу разблокируется
     await tester.enterText(
@@ -312,10 +379,25 @@ void main() {
       find.byKey(const Key('register_fullname_field')),
       'Иванов Иван Иванович',
     );
+    // Проверяем автоформат телефона: 89884533556 -> +7 (988) 453-35-56
     await tester.enterText(
       find.byKey(const Key('register_phone_field')),
-      '+7 (988) 111-22-33',
+      '89884533556',
     );
+    await tester.pump();
+    final phoneFieldAfter8 = tester.widget<TextFormField>(
+      find.byKey(const Key('register_phone_field')),
+    );
+    expect(phoneFieldAfter8.controller?.text, '+7 (988) 453-35-56');
+
+    // Проверяем автоформат телефона без 8: 9884533556 -> +7 (988) 453-35-56
+    await tester.enterText(
+      find.byKey(const Key('register_phone_field')),
+      '9884533556',
+    );
+    await tester.pump();
+    expect(phoneFieldAfter8.controller?.text, '+7 (988) 453-35-56');
+
     await tester.enterText(
       find.byKey(const Key('register_password_field')),
       'MySecret123',
@@ -333,6 +415,7 @@ void main() {
     expect(fakeAuth.lastRegistrationPayload, isNotNull);
     expect(fakeAuth.lastRegistrationPayload!['qr_invite_token'], qrToken);
     expect(fakeAuth.lastRegistrationPayload!['email'], 'resident@mail.ru');
+    expect(fakeAuth.lastRegistrationPayload!['phone_number'], '+7 (988) 453-35-56');
     expect(fakeAuth.lastRegistrationPayload!.containsKey('organization_id'), isFalse);
     expect(fakeAuth.lastRegistrationPayload!.containsKey('apartment'), isFalse);
     expect(fakeAuth.lastRegistrationPayload!.containsKey('account_number'), isFalse);
@@ -343,6 +426,10 @@ void main() {
 
     expect(find.byKey(const Key('register_check_and_login_btn')), findsOneWidget);
     expect(find.byKey(const Key('register_done_return_login_btn')), findsOneWidget);
+    expect(
+      find.textContaining('resident@mail.ru или +7 (988) 453-35-56'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Already-registered QR invite blocks registration and redirects to LoginScreen with notice',
@@ -505,8 +592,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    // Заголовок «Кабинет жильца» есть, а выбор сервера и URL сервера полностью скрыты
+    // Заголовок «Кабинет жильца» есть, поле входа принимает Email или телефон,
+    // а выбор сервера и URL сервера полностью скрыты
     expect(find.text('Кабинет жильца'), findsOneWidget);
+    expect(find.text('Email или телефон'), findsOneWidget);
     expect(find.byIcon(Icons.dns_rounded), findsNothing);
     expect(find.textContaining('standart.teploservis05.ru'), findsNothing);
     expect(find.text('Сервер не выбран'), findsNothing);

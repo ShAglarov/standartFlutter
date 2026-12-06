@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,7 +32,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 3),
-    )..repeat(reverse: true);
+      value: kIsWeb ? 0.5 : 0.0,
+    );
+    if (!kIsWeb) {
+      _pulseController.repeat(reverse: true);
+    }
     _pulseAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
@@ -126,7 +131,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
       final state = ref.read(authProvider);
       if (state.status == AuthStatus.authenticated) {
-        TextInput.finishAutofillContext(shouldSave: _rememberMe);
+        if (!kIsWeb) {
+          TextInput.finishAutofillContext(shouldSave: _rememberMe);
+        }
       } else if (state.errorMessage != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -150,7 +157,106 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     final screenSize = MediaQuery.sizeOf(context);
     const accentCyan = Color(0xFF00BCD4);
 
+    final credentialsCard = IosGlassCard(
+      child: Column(
+        children: [
+          TextFormField(
+            key: const Key('login_username_field'),
+            controller: _usernameController,
+            style: TextStyle(
+              color: cs.onSurface,
+              fontSize: 16,
+            ),
+            scrollPadding: const EdgeInsets.only(bottom: 120),
+            autocorrect: false,
+            keyboardType: TextInputType.text,
+            autofillHints: kIsWeb
+                ? null
+                : const [
+                    AutofillHints.username,
+                    AutofillHints.email,
+                  ],
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              filled: false,
+              labelText: 'Email или телефон',
+              hintText: 'ivanov@mail.ru или +7 (988) 453-35-56',
+              prefixIcon: Icon(
+                Icons.person_outline_rounded,
+                color: cs.onSurface.withAlpha(140),
+                size: 20,
+              ),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 14,
+              ),
+            ),
+            validator: (v) => v == null || v.trim().isEmpty
+                ? 'Введите email или номер телефона'
+                : null,
+          ),
+          Divider(
+            height: 1,
+            indent: 46,
+            endIndent: 14,
+            color: cs.onSurface.withAlpha(18),
+          ),
+          TextFormField(
+            key: const Key('login_password_field'),
+            controller: _passwordController,
+            obscureText: _obscurePassword,
+            style: TextStyle(
+              color: cs.onSurface,
+              fontSize: 16,
+            ),
+            scrollPadding: const EdgeInsets.only(bottom: 120),
+            autofillHints: kIsWeb ? null : const [AutofillHints.password],
+            textInputAction: TextInputAction.done,
+            onFieldSubmitted: (_) => _handleLogin(),
+            decoration: InputDecoration(
+              filled: false,
+              labelText: 'Пароль',
+              prefixIcon: Icon(
+                Icons.lock_outline_rounded,
+                color: cs.onSurface.withAlpha(140),
+                size: 20,
+              ),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscurePassword
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 20,
+                  color: cs.onSurface.withAlpha(120),
+                ),
+                onPressed: () => setState(
+                  () => _obscurePassword = !_obscurePassword,
+                ),
+              ),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 14,
+              ),
+            ),
+            validator: (v) =>
+                v == null || v.isEmpty ? 'Введите пароль' : null,
+          ),
+        ],
+      ),
+    );
+
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       body: Stack(
         children: [
           // Фоновый градиент в стиле iOS 27.2.1 / Pulse
@@ -218,15 +324,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
           // Основной контент
           SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 24,
                   vertical: 24,
                 ),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Form(
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight > 48
+                        ? constraints.maxHeight - 48
+                        : 0,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: Form(
                     key: _formKey,
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -312,105 +426,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                           const SizedBox(height: 14),
                         ],
 
-                        // Поля входа в единой iOS-карточке (с AutofillGroup)
-                        AutofillGroup(
-                          child: IosGlassCard(
-                            child: Column(
-                              children: [
-                                TextFormField(
-                                  key: const Key('login_username_field'),
-                                  controller: _usernameController,
-                                  style: TextStyle(
-                                    color: cs.onSurface,
-                                    fontSize: 15.5,
-                                  ),
-                                  autocorrect: false,
-                                  keyboardType: TextInputType.emailAddress,
-                                  autofillHints: const [
-                                    AutofillHints.username,
-                                    AutofillHints.email,
-                                  ],
-                                  textInputAction: TextInputAction.next,
-                                  decoration: InputDecoration(
-                                    filled: false,
-                                    labelText: 'Логин или Email',
-                                    prefixIcon: Icon(
-                                      Icons.person_outline_rounded,
-                                      color: cs.onSurface.withAlpha(140),
-                                      size: 20,
-                                    ),
-                                    border: InputBorder.none,
-                                    enabledBorder: InputBorder.none,
-                                    focusedBorder: InputBorder.none,
-                                    errorBorder: InputBorder.none,
-                                    focusedErrorBorder: InputBorder.none,
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 14,
-                                    ),
-                                  ),
-                                  validator: (v) =>
-                                      v == null || v.trim().isEmpty
-                                          ? 'Введите логин или email'
-                                          : null,
-                                ),
-                                Divider(
-                                  height: 1,
-                                  indent: 46,
-                                  endIndent: 14,
-                                  color: cs.onSurface.withAlpha(18),
-                                ),
-                                TextFormField(
-                                  key: const Key('login_password_field'),
-                                  controller: _passwordController,
-                                  obscureText: _obscurePassword,
-                                  style: TextStyle(
-                                    color: cs.onSurface,
-                                    fontSize: 15.5,
-                                  ),
-                                  autofillHints: const [AutofillHints.password],
-                                  textInputAction: TextInputAction.done,
-                                  onFieldSubmitted: (_) => _handleLogin(),
-                                  decoration: InputDecoration(
-                                    filled: false,
-                                    labelText: 'Пароль',
-                                    prefixIcon: Icon(
-                                      Icons.lock_outline_rounded,
-                                      color: cs.onSurface.withAlpha(140),
-                                      size: 20,
-                                    ),
-                                    suffixIcon: IconButton(
-                                      icon: Icon(
-                                        _obscurePassword
-                                            ? Icons.visibility_outlined
-                                            : Icons.visibility_off_outlined,
-                                        size: 20,
-                                        color: cs.onSurface.withAlpha(120),
-                                      ),
-                                      onPressed: () => setState(
-                                        () => _obscurePassword =
-                                            !_obscurePassword,
-                                      ),
-                                    ),
-                                    border: InputBorder.none,
-                                    enabledBorder: InputBorder.none,
-                                    focusedBorder: InputBorder.none,
-                                    errorBorder: InputBorder.none,
-                                    focusedErrorBorder: InputBorder.none,
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 14,
-                                    ),
-                                  ),
-                                  validator: (v) =>
-                                      v == null || v.isEmpty
-                                          ? 'Введите пароль'
-                                          : null,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                        // Поля входа в единой iOS-карточке (на Web без AutofillGroup для стабильной клавиатуры)
+                        if (kIsWeb)
+                          credentialsCard
+                        else
+                          AutofillGroup(child: credentialsCard),
                         const SizedBox(height: 10),
 
                         // Переключатель «Запомнить вход»
@@ -601,6 +621,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                         ),
                       ],
                     ),
+                  ),
+                ),
                   ),
                 ),
               ),
