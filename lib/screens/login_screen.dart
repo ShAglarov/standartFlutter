@@ -6,6 +6,7 @@ import '../providers/auth_providers.dart';
 import '../services/secure_storage_service.dart';
 import '../utils/app_theme.dart';
 import '../utils/qr_invite_link.dart';
+import '../utils/web_safe_password_controller.dart';
 import '../widgets/ios_ui.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -19,8 +20,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     with SingleTickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
   final _usernameController = TextEditingController();
-  final _passwordController = TextEditingController();
-  bool _obscurePassword = true;
+  final _passwordController = WebSafePasswordController();
+  final _usernameFocus = FocusNode();
+  final _passwordFocus = FocusNode();
   bool _rememberMe = true;
 
   late final AnimationController _pulseController;
@@ -65,6 +67,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     _pulseController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
+    _usernameFocus.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
@@ -157,12 +161,95 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     final screenSize = MediaQuery.sizeOf(context);
     const accentCyan = Color(0xFF00BCD4);
 
+    final passwordDecoration = InputDecoration(
+      filled: false,
+      labelText: 'Пароль',
+      prefixIcon: Icon(
+        Icons.lock_outline_rounded,
+        color: cs.onSurface.withAlpha(140),
+        size: 20,
+      ),
+      suffixIcon: ListenableBuilder(
+        listenable: _passwordController,
+        builder: (_, _) => IconButton(
+          key: const Key('login_password_toggle_btn'),
+          icon: Icon(
+            _passwordController.obscured
+                ? Icons.visibility_outlined
+                : Icons.visibility_off_outlined,
+            size: 20,
+            color: cs.onSurface.withAlpha(120),
+          ),
+          onPressed: _passwordController.toggleObscured,
+        ),
+      ),
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      errorBorder: InputBorder.none,
+      focusedErrorBorder: InputBorder.none,
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: 14,
+      ),
+    );
+
+    final passwordField = kIsWeb
+        ? TextFormField(
+            key: const Key('login_password_field'),
+            controller: _passwordController,
+            focusNode: _passwordFocus,
+            obscureText: false,
+            keyboardType: TextInputType.text,
+            textCapitalization: TextCapitalization.none,
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
+            smartDashesType: SmartDashesType.disabled,
+            smartQuotesType: SmartQuotesType.disabled,
+            spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+            style: TextStyle(
+              color: cs.onSurface,
+              fontSize: 16,
+            ),
+            scrollPadding: const EdgeInsets.only(bottom: 120),
+            textInputAction: TextInputAction.done,
+            onTapOutside: (_) => _passwordFocus.unfocus(),
+            onFieldSubmitted: (_) => _handleLogin(),
+            decoration: passwordDecoration,
+            validator: (v) =>
+                v == null || v.isEmpty ? 'Введите пароль' : null,
+          )
+        : ListenableBuilder(
+            listenable: _passwordController,
+            builder: (_, _) => TextFormField(
+              key: const Key('login_password_field'),
+              controller: _passwordController,
+              focusNode: _passwordFocus,
+              obscureText: _passwordController.obscured,
+              autocorrect: false,
+              enableSuggestions: false,
+              style: TextStyle(
+                color: cs.onSurface,
+                fontSize: 16,
+              ),
+              scrollPadding: const EdgeInsets.only(bottom: 120),
+              autofillHints: const [AutofillHints.password],
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) => _handleLogin(),
+              decoration: passwordDecoration,
+              validator: (v) =>
+                  v == null || v.isEmpty ? 'Введите пароль' : null,
+            ),
+          );
+
     final credentialsCard = IosGlassCard(
       child: Column(
         children: [
           TextFormField(
             key: const Key('login_username_field'),
             controller: _usernameController,
+            focusNode: _usernameFocus,
             style: TextStyle(
               color: cs.onSurface,
               fontSize: 16,
@@ -176,7 +263,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                     AutofillHints.username,
                     AutofillHints.email,
                   ],
-            textInputAction: TextInputAction.next,
+            textInputAction:
+                kIsWeb ? TextInputAction.done : TextInputAction.next,
+            onEditingComplete:
+                kIsWeb ? () => _usernameFocus.unfocus() : null,
+            onTapOutside: kIsWeb ? (_) => _usernameFocus.unfocus() : null,
             decoration: InputDecoration(
               filled: false,
               labelText: 'Email или телефон',
@@ -206,51 +297,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             endIndent: 14,
             color: cs.onSurface.withAlpha(18),
           ),
-          TextFormField(
-            key: const Key('login_password_field'),
-            controller: _passwordController,
-            obscureText: _obscurePassword,
-            style: TextStyle(
-              color: cs.onSurface,
-              fontSize: 16,
-            ),
-            scrollPadding: const EdgeInsets.only(bottom: 120),
-            autofillHints: kIsWeb ? null : const [AutofillHints.password],
-            textInputAction: TextInputAction.done,
-            onFieldSubmitted: (_) => _handleLogin(),
-            decoration: InputDecoration(
-              filled: false,
-              labelText: 'Пароль',
-              prefixIcon: Icon(
-                Icons.lock_outline_rounded,
-                color: cs.onSurface.withAlpha(140),
-                size: 20,
-              ),
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscurePassword
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                  size: 20,
-                  color: cs.onSurface.withAlpha(120),
-                ),
-                onPressed: () => setState(
-                  () => _obscurePassword = !_obscurePassword,
-                ),
-              ),
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              errorBorder: InputBorder.none,
-              focusedErrorBorder: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 14,
-              ),
-            ),
-            validator: (v) =>
-                v == null || v.isEmpty ? 'Введите пароль' : null,
-          ),
+          passwordField,
         ],
       ),
     );

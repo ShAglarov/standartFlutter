@@ -11,6 +11,7 @@ import '../utils/app_theme.dart';
 import '../utils/qr_invite_link.dart';
 import '../utils/russian_email_validator.dart';
 import '../utils/russian_phone_formatter.dart';
+import '../utils/web_safe_password_controller.dart';
 import '../widgets/ios_ui.dart';
 
 /// Экран закрытой регистрации жильца строго по персональному QR-коду с чека/квитанции
@@ -41,16 +42,20 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _fullNameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
-  final _passwordCtrl = TextEditingController();
-  final _confirmPasswordCtrl = TextEditingController();
+  final _passwordCtrl = WebSafePasswordController();
+  final _confirmPasswordCtrl = WebSafePasswordController();
+
+  final _fullNameFocus = FocusNode();
+  final _phoneFocus = FocusNode();
+  final _emailFocus = FocusNode();
+  final _passwordFocus = FocusNode();
+  final _confirmFocus = FocusNode();
 
   ResidentInviteInfo? _invite;
   bool _loadingInvite = true;
   bool _inviteNotFound = false;
   String? _inviteError;
 
-  bool _obscurePassword = true;
-  bool _obscureConfirm = true;
   bool _rememberCredentials = true;
   bool _attemptedSubmit = false;
   bool _submitting = false;
@@ -90,6 +95,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
     _confirmPasswordCtrl.dispose();
+    _fullNameFocus.dispose();
+    _phoneFocus.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
+    _confirmFocus.dispose();
     super.dispose();
   }
 
@@ -983,11 +993,17 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 TextFormField(
                   key: const Key('register_fullname_field'),
                   controller: _fullNameCtrl,
+                  focusNode: _fullNameFocus,
                   enabled: !_submitting,
                   style: inputStyle,
                   scrollPadding: const EdgeInsets.only(bottom: 120),
                   textCapitalization: TextCapitalization.words,
-                  textInputAction: TextInputAction.next,
+                  textInputAction:
+                      kIsWeb ? TextInputAction.done : TextInputAction.next,
+                  onEditingComplete:
+                      kIsWeb ? () => _fullNameFocus.unfocus() : null,
+                  onTapOutside:
+                      kIsWeb ? (_) => _fullNameFocus.unfocus() : null,
                   autofillHints: kIsWeb ? null : const [AutofillHints.name],
                   decoration: _fieldDecoration(
                     cs,
@@ -1006,11 +1022,16 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 TextFormField(
                   key: const Key('register_phone_field'),
                   controller: _phoneCtrl,
+                  focusNode: _phoneFocus,
                   enabled: !_submitting,
                   style: inputStyle,
                   scrollPadding: const EdgeInsets.only(bottom: 120),
                   keyboardType: TextInputType.phone,
-                  textInputAction: TextInputAction.next,
+                  textInputAction:
+                      kIsWeb ? TextInputAction.done : TextInputAction.next,
+                  onEditingComplete:
+                      kIsWeb ? () => _phoneFocus.unfocus() : null,
+                  onTapOutside: kIsWeb ? (_) => _phoneFocus.unfocus() : null,
                   autofillHints:
                       kIsWeb ? null : const [AutofillHints.telephoneNumber],
                   inputFormatters: const [RussianPhoneInputFormatter()],
@@ -1028,12 +1049,17 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 TextFormField(
                   key: const Key('register_email_field'),
                   controller: _emailCtrl,
+                  focusNode: _emailFocus,
                   enabled: !_submitting,
                   style: inputStyle,
                   scrollPadding: const EdgeInsets.only(bottom: 120),
                   autocorrect: false,
                   keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.next,
+                  textInputAction:
+                      kIsWeb ? TextInputAction.done : TextInputAction.next,
+                  onEditingComplete:
+                      kIsWeb ? () => _emailFocus.unfocus() : null,
+                  onTapOutside: kIsWeb ? (_) => _emailFocus.unfocus() : null,
                   autofillHints: kIsWeb
                       ? null
                       : const [
@@ -1075,46 +1101,33 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   },
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  key: const Key('register_password_field'),
+                _buildPasswordField(
+                  fieldKey: const Key('register_password_field'),
+                  toggleKey: const Key('register_password_toggle_btn'),
                   controller: _passwordCtrl,
-                  enabled: !_submitting,
-                  style: inputStyle,
-                  scrollPadding: const EdgeInsets.only(bottom: 120),
-                  obscureText: _obscurePassword,
-                  textInputAction: TextInputAction.next,
-                  autofillHints:
-                      kIsWeb ? null : const [AutofillHints.newPassword],
-                  decoration: _fieldDecoration(
-                    cs,
-                    label: 'Пароль *',
-                    hint: 'Минимум 8 символов (буквы и цифры)',
-                    icon: Icons.lock_outline_rounded,
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscurePassword
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
-                        size: 20,
-                      ),
-                      onPressed: () => setState(
-                        () => _obscurePassword = !_obscurePassword,
-                      ),
-                    ),
-                  ),
+                  focusNode: _passwordFocus,
+                  cs: cs,
+                  inputStyle: inputStyle,
+                  label: 'Пароль *',
+                  hint: 'Минимум 8 символов (буквы и цифры)',
+                  icon: Icons.lock_outline_rounded,
+                  textInputAction:
+                      kIsWeb ? TextInputAction.done : TextInputAction.next,
+                  onEditingComplete:
+                      kIsWeb ? () => _passwordFocus.unfocus() : null,
                   validator: _validatePassword,
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  key: const Key('register_confirm_password_field'),
+                _buildPasswordField(
+                  fieldKey: const Key('register_confirm_password_field'),
+                  toggleKey: const Key('register_confirm_password_toggle_btn'),
                   controller: _confirmPasswordCtrl,
-                  enabled: !_submitting,
-                  style: inputStyle,
-                  scrollPadding: const EdgeInsets.only(bottom: 120),
-                  obscureText: _obscureConfirm,
+                  focusNode: _confirmFocus,
+                  cs: cs,
+                  inputStyle: inputStyle,
+                  label: 'Повторите пароль *',
+                  icon: Icons.lock_reset_rounded,
                   textInputAction: TextInputAction.done,
-                  autofillHints:
-                      kIsWeb ? null : const [AutofillHints.newPassword],
                   onFieldSubmitted: (_) {
                     final emailText = _emailCtrl.text.trim();
                     final emailErr = emailText.isNotEmpty
@@ -1122,22 +1135,6 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                         : null;
                     if (!_submitting && emailErr == null) _submit();
                   },
-                  decoration: _fieldDecoration(
-                    cs,
-                    label: 'Повторите пароль *',
-                    icon: Icons.lock_reset_rounded,
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscureConfirm
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
-                        size: 20,
-                      ),
-                      onPressed: () => setState(
-                        () => _obscureConfirm = !_obscureConfirm,
-                      ),
-                    ),
-                  ),
                   validator: (v) {
                     if ((v ?? '').isEmpty) return 'Повторите пароль';
                     if (v != _passwordCtrl.text) return 'Пароли не совпадают';
@@ -1229,6 +1226,106 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     // На Web обходим AutofillGroup: скрытый DOM <form> ломает фокус и
     // открытие экранной клавиатуры в мобильных Safari и Chrome.
     return kIsWeb ? formWidget : AutofillGroup(child: formWidget);
+  }
+
+  Widget _buildPasswordField({
+    required Key fieldKey,
+    required Key toggleKey,
+    required WebSafePasswordController controller,
+    required FocusNode focusNode,
+    required ColorScheme cs,
+    required TextStyle inputStyle,
+    required String label,
+    String? hint,
+    required IconData icon,
+    required TextInputAction textInputAction,
+    VoidCallback? onEditingComplete,
+    ValueChanged<String>? onFieldSubmitted,
+    required FormFieldValidator<String> validator,
+  }) {
+    Widget buildEyeToggle() => ListenableBuilder(
+          listenable: controller,
+          builder: (_, _) => IconButton(
+            key: toggleKey,
+            icon: Icon(
+              controller.obscured
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              size: 20,
+            ),
+            onPressed: controller.toggleObscured,
+          ),
+        );
+
+    if (kIsWeb) {
+      // На Web (особенно Chrome на iOS / iPhone 17) не используем `obscureText: true`:
+      // скрытый DOM `<input type="password">` за пределами экрана блокирует вызов
+      // клавиатуры. Пароль маскируется точками `•` через WebSafePasswordController.
+      return TextFormField(
+        key: fieldKey,
+        controller: controller,
+        focusNode: focusNode,
+        enabled: !_submitting,
+        style: inputStyle,
+        scrollPadding: const EdgeInsets.only(bottom: 120),
+        obscureText: false,
+        keyboardType: TextInputType.text,
+        textCapitalization: TextCapitalization.none,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        smartDashesType: SmartDashesType.disabled,
+        smartQuotesType: SmartQuotesType.disabled,
+        spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+        textInputAction: textInputAction,
+        onEditingComplete: onEditingComplete,
+        onTapOutside: (_) => focusNode.unfocus(),
+        onFieldSubmitted: onFieldSubmitted,
+        decoration: _fieldDecoration(
+          cs,
+          label: label,
+          hint: hint,
+          icon: icon,
+          suffixIcon: buildEyeToggle(),
+        ),
+        validator: validator,
+      );
+    }
+
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (_, _) => TextFormField(
+        key: fieldKey,
+        controller: controller,
+        focusNode: focusNode,
+        enabled: !_submitting,
+        style: inputStyle,
+        scrollPadding: const EdgeInsets.only(bottom: 120),
+        obscureText: controller.obscured,
+        autocorrect: false,
+        enableSuggestions: false,
+        textInputAction: textInputAction,
+        autofillHints: const [AutofillHints.newPassword],
+        onFieldSubmitted: onFieldSubmitted,
+        decoration: _fieldDecoration(
+          cs,
+          label: label,
+          hint: hint,
+          icon: icon,
+          suffixIcon: IconButton(
+            key: toggleKey,
+            icon: Icon(
+              controller.obscured
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              size: 20,
+            ),
+            onPressed: controller.toggleObscured,
+          ),
+        ),
+        validator: validator,
+      ),
+    );
   }
 
   InputDecoration _fieldDecoration(

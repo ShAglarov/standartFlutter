@@ -10,6 +10,7 @@ import 'package:teploservice_flutter/services/server_manager.dart';
 import 'package:teploservice_flutter/utils/qr_invite_link.dart';
 import 'package:teploservice_flutter/utils/russian_email_validator.dart';
 import 'package:teploservice_flutter/utils/russian_phone_formatter.dart';
+import 'package:teploservice_flutter/utils/web_safe_password_controller.dart';
 
 class _InMemorySecureStorage extends SecureStorageService {
   final Map<String, String> _mem = {};
@@ -249,6 +250,72 @@ void main() {
           reason: '$email should be blocked',
         );
       }
+    });
+  });
+
+  group('WebSafePasswordController', () {
+    testWidgets('masks password with bullets on Web while keeping real text and toggling without losing text',
+        (tester) async {
+      final ctrl = WebSafePasswordController(
+        text: 'MySecret123',
+        obscured: true,
+        maskInTextSpan: true,
+      );
+      addTearDown(ctrl.dispose);
+
+      var notified = 0;
+      ctrl.addListener(() => notified++);
+
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+
+      final maskedSpan = ctrl.buildTextSpan(
+        context: ctx,
+        style: const TextStyle(fontSize: 16),
+        withComposing: false,
+      );
+      expect(maskedSpan.toPlainText(), '•••••••••••');
+      expect(maskedSpan.toPlainText().length, ctrl.text.length);
+      expect(ctrl.text, 'MySecret123');
+
+      ctrl.toggleObscured();
+      expect(ctrl.obscured, isFalse);
+      expect(notified, 1);
+
+      final revealedSpan = ctrl.buildTextSpan(
+        context: ctx,
+        style: const TextStyle(fontSize: 16),
+        withComposing: false,
+      );
+      expect(revealedSpan.toPlainText(), 'MySecret123');
+
+      ctrl.toggleObscured();
+      expect(ctrl.obscured, isTrue);
+      expect(notified, 2);
+
+      // На нативных платформах (maskInTextSpan: false) buildTextSpan отдаёт исходный текст,
+      // т.к. скрытие выполняет нативный obscureText
+      final nativeCtrl = WebSafePasswordController(
+        text: 'NativePass1',
+        obscured: true,
+        maskInTextSpan: false,
+      );
+      addTearDown(nativeCtrl.dispose);
+      final nativeSpan = nativeCtrl.buildTextSpan(
+        context: ctx,
+        style: const TextStyle(fontSize: 16),
+        withComposing: false,
+      );
+      expect(nativeSpan.toPlainText(), 'NativePass1');
     });
   });
 
