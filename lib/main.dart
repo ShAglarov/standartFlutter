@@ -7,9 +7,11 @@ import 'providers/theme_provider.dart';
 import 'utils/constants.dart';
 import 'screens/resident_home_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/register_screen.dart';
 import 'providers/auth_providers.dart';
 import 'services/secure_storage_service.dart';
 import 'services/server_manager.dart';
+import 'utils/qr_invite_link.dart';
 
 final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
@@ -65,8 +67,17 @@ class MyApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen<AuthState>(authProvider, (prev, next) {
+      if (prev?.status == AuthStatus.authenticated &&
+          next.status != AuthStatus.authenticated) {
+        ref.read(residentProfileProvider.notifier).set(null);
+        ref.invalidate(residentDebtProvider);
+        ref.invalidate(residentIncidentsProvider);
+      }
+    });
     final authState = ref.watch(authProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final inviteToken = ref.watch(qrInviteTokenProvider);
 
     return MaterialApp(
       title: 'Кабинет жильца',
@@ -85,11 +96,11 @@ class MyApp extends ConsumerWidget {
         Locale('en'),
       ],
       locale: const Locale('ru'),
-      home: _getHome(authState),
+      home: _getHome(authState, inviteToken),
     );
   }
 
-  Widget _getHome(AuthState authState) {
+  Widget _getHome(AuthState authState, String? inviteToken) {
     if (authState.isLoading && authState.status == AuthStatus.initial) {
       return Scaffold(
         backgroundColor: AppTheme.effectiveDarkBackground,
@@ -102,6 +113,13 @@ class MyApp extends ConsumerWidget {
     if (authState.status == AuthStatus.authenticated) {
       // Через шлюз: при долге сначала красный экран, затем «Мой дом».
       return const ResidentGateScreen();
+    }
+
+    if (inviteToken != null && inviteToken.isNotEmpty) {
+      return RegisterScreen(
+        key: ValueKey('qr_register_$inviteToken'),
+        inviteToken: inviteToken,
+      );
     }
 
     return const LoginScreen();

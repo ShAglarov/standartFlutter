@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/auth_providers.dart';
-import '../services/server_manager.dart';
+import '../services/secure_storage_service.dart';
 import '../utils/app_theme.dart';
+import '../utils/qr_invite_link.dart';
 import '../widgets/ios_ui.dart';
-import 'server_list_screen.dart';
-import 'add_server_screen.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -19,8 +19,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   final _formKey = GlobalKey<FormState>();
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
-  bool _firstBuild = true;
   bool _obscurePassword = true;
+  bool _rememberMe = true;
 
   late final AnimationController _pulseController;
   late final Animation<double> _pulseAnimation;
@@ -35,6 +35,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     _pulseAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
+    _loadSavedCredentials();
+  }
+
+  Future<void> _loadSavedCredentials() async {
+    final storage = ref.read(secureStorageServiceProvider);
+    final remember = await storage.getRememberMe();
+    final savedUser = await storage.getSavedUsername();
+    final savedPass = await storage.getSavedPassword();
+    if (!mounted) return;
+    setState(() {
+      _rememberMe = remember;
+      if (remember && savedUser != null && savedUser.isNotEmpty) {
+        _usernameController.text = savedUser;
+      }
+      if (remember && savedPass != null && savedPass.isNotEmpty) {
+        _passwordController.text = savedPass;
+      }
+    });
   }
 
   @override
@@ -45,15 +63,71 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     super.dispose();
   }
 
+  void _showForgotCredentialsDialog() {
+    final cs = Theme.of(context).colorScheme;
+    final accent = AppTheme.accent(context);
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('login_forgot_credentials_dialog'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            IosSquircleIcon(
+              icon: Icons.lock_reset_rounded,
+              color: accent,
+              size: 36,
+              iconSize: 20,
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Восстановление доступа',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Если вы забыли логин или пароль от «Кабинета жильца», обратитесь в офис вашей управляющей компании.\n\n'
+          'Специалист проверит данные по вашему лицевому счёту и поможет восстановить доступ. '
+          'Для подтверждения личности при обращении возьмите с собой паспорт и квитанцию или номер лицевого счёта.',
+          style: TextStyle(
+            color: cs.onSurface.withAlpha(210),
+            fontSize: 14,
+            height: 1.45,
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            style: FilledButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text('Понятно'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _handleLogin() async {
     if (_formKey.currentState!.validate()) {
       await ref.read(authProvider.notifier).login(
             _usernameController.text.trim(),
             _passwordController.text,
+            rememberMe: _rememberMe,
           );
+      if (!mounted) return;
 
       final state = ref.read(authProvider);
-      if (state.errorMessage != null && mounted) {
+      if (state.status == AuthStatus.authenticated) {
+        TextInput.finishAutofillContext(shouldSave: _rememberMe);
+      } else if (state.errorMessage != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(state.errorMessage!),
@@ -64,47 +138,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     }
   }
 
-  void _openServerList() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => DraggableScrollableSheet(
-        initialChildSize: 0.55,
-        minChildSize: 0.35,
-        maxChildSize: 0.85,
-        builder: (_, controller) => ClipRRect(
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(AppTheme.sheetCornerRadius),
-          ),
-          child: const ServerListScreen(),
-        ),
-      ),
-    );
-  }
-
-  void _openAddServerScreen() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const AddServerScreen()),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
-    final serverState = ref.watch(serverStateProvider).value ??
-        ref.read(serverManagerProvider).state;
-    final activeServer = serverState.activeServer;
-
-    if (_firstBuild && serverState.servers.isEmpty) {
-      _firstBuild = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _openAddServerScreen();
-      });
-    } else {
-      _firstBuild = false;
-    }
+    final loginNotice = ref.watch(loginNoticeProvider);
 
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
@@ -225,156 +262,204 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                             fontSize: 14,
                           ),
                         ),
-                        const SizedBox(height: 30),
+                        const SizedBox(height: 24),
 
-                        // Выбор сервера — iOS Glass Card
+                        if (loginNotice != null && loginNotice.isNotEmpty) ...[
+                          IosGlassCard(
+                            key: const Key('login_notice_banner'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.info_outline_rounded,
+                                  color: accent,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    loginNotice,
+                                    style: TextStyle(
+                                      color: cs.onSurface,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                InkWell(
+                                  onTap: () => ref
+                                      .read(loginNoticeProvider.notifier)
+                                      .clear(),
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                      color: cs.onSurface.withAlpha(130),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+
+                        // Поля входа в единой iOS-карточке (с AutofillGroup)
+                        AutofillGroup(
+                          child: IosGlassCard(
+                            child: Column(
+                              children: [
+                                TextFormField(
+                                  key: const Key('login_username_field'),
+                                  controller: _usernameController,
+                                  style: TextStyle(
+                                    color: cs.onSurface,
+                                    fontSize: 15.5,
+                                  ),
+                                  autocorrect: false,
+                                  keyboardType: TextInputType.emailAddress,
+                                  autofillHints: const [
+                                    AutofillHints.username,
+                                    AutofillHints.email,
+                                  ],
+                                  textInputAction: TextInputAction.next,
+                                  decoration: InputDecoration(
+                                    filled: false,
+                                    labelText: 'Логин или Email',
+                                    prefixIcon: Icon(
+                                      Icons.person_outline_rounded,
+                                      color: cs.onSurface.withAlpha(140),
+                                      size: 20,
+                                    ),
+                                    border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    errorBorder: InputBorder.none,
+                                    focusedErrorBorder: InputBorder.none,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 14,
+                                    ),
+                                  ),
+                                  validator: (v) =>
+                                      v == null || v.trim().isEmpty
+                                          ? 'Введите логин или email'
+                                          : null,
+                                ),
+                                Divider(
+                                  height: 1,
+                                  indent: 46,
+                                  endIndent: 14,
+                                  color: cs.onSurface.withAlpha(18),
+                                ),
+                                TextFormField(
+                                  key: const Key('login_password_field'),
+                                  controller: _passwordController,
+                                  obscureText: _obscurePassword,
+                                  style: TextStyle(
+                                    color: cs.onSurface,
+                                    fontSize: 15.5,
+                                  ),
+                                  autofillHints: const [AutofillHints.password],
+                                  textInputAction: TextInputAction.done,
+                                  onFieldSubmitted: (_) => _handleLogin(),
+                                  decoration: InputDecoration(
+                                    filled: false,
+                                    labelText: 'Пароль',
+                                    prefixIcon: Icon(
+                                      Icons.lock_outline_rounded,
+                                      color: cs.onSurface.withAlpha(140),
+                                      size: 20,
+                                    ),
+                                    suffixIcon: IconButton(
+                                      icon: Icon(
+                                        _obscurePassword
+                                            ? Icons.visibility_outlined
+                                            : Icons.visibility_off_outlined,
+                                        size: 20,
+                                        color: cs.onSurface.withAlpha(120),
+                                      ),
+                                      onPressed: () => setState(
+                                        () => _obscurePassword =
+                                            !_obscurePassword,
+                                      ),
+                                    ),
+                                    border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    errorBorder: InputBorder.none,
+                                    focusedErrorBorder: InputBorder.none,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 14,
+                                    ),
+                                  ),
+                                  validator: (v) =>
+                                      v == null || v.isEmpty
+                                          ? 'Введите пароль'
+                                          : null,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+
+                        // Переключатель «Запомнить вход»
                         IosGlassCard(
-                          onTap: _openServerList,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
-                            vertical: 12,
+                            vertical: 4,
                           ),
-                          child: Row(
-                            children: [
-                              IosSquircleIcon(
-                                icon: Icons.dns_rounded,
-                                color: accent,
-                                size: 34,
+                          child: SwitchListTile.adaptive(
+                            key: const Key('login_remember_me_switch'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: _rememberMe,
+                            onChanged: (v) async {
+                              setState(() => _rememberMe = v);
+                              if (!v) {
+                                final storage =
+                                    ref.read(secureStorageServiceProvider);
+                                await storage.saveRememberedCredentials(
+                                  username: '',
+                                  password: '',
+                                  rememberMe: false,
+                                );
+                              }
+                            },
+                            title: Text(
+                              'Запомнить вход',
+                              style: TextStyle(
+                                color: cs.onSurface,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      activeServer?.name ?? 'Сервер не выбран',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: cs.onSurface,
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 1),
-                                    Text(
-                                      activeServer?.displayURL ??
-                                          'Нажмите для настройки',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: cs.onSurface.withAlpha(135),
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                            ),
+                            subtitle: Text(
+                              'Сохранять пароль для быстрого входа',
+                              style: TextStyle(
+                                color: cs.onSurface.withAlpha(135),
+                                fontSize: 11.5,
                               ),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                color: cs.onSurface.withAlpha(90),
-                                size: 20,
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                         const SizedBox(height: 18),
-
-                        // Поля входа в единой iOS-карточке
-                        IosGlassCard(
-                          child: Column(
-                            children: [
-                              TextFormField(
-                                controller: _usernameController,
-                                style: TextStyle(
-                                  color: cs.onSurface,
-                                  fontSize: 15.5,
-                                ),
-                                autocorrect: false,
-                                textInputAction: TextInputAction.next,
-                                decoration: InputDecoration(
-                                  filled: false,
-                                  labelText: 'Логин',
-                                  prefixIcon: Icon(
-                                    Icons.person_outline_rounded,
-                                    color: cs.onSurface.withAlpha(140),
-                                    size: 20,
-                                  ),
-                                  border: InputBorder.none,
-                                  enabledBorder: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  errorBorder: InputBorder.none,
-                                  focusedErrorBorder: InputBorder.none,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 14,
-                                  ),
-                                ),
-                                validator: (v) =>
-                                    v == null || v.trim().isEmpty
-                                        ? 'Введите логин'
-                                        : null,
-                              ),
-                              Divider(
-                                height: 1,
-                                indent: 46,
-                                endIndent: 14,
-                                color: cs.onSurface.withAlpha(18),
-                              ),
-                              TextFormField(
-                                controller: _passwordController,
-                                obscureText: _obscurePassword,
-                                style: TextStyle(
-                                  color: cs.onSurface,
-                                  fontSize: 15.5,
-                                ),
-                                textInputAction: TextInputAction.done,
-                                onFieldSubmitted: (_) => _handleLogin(),
-                                decoration: InputDecoration(
-                                  filled: false,
-                                  labelText: 'Пароль',
-                                  prefixIcon: Icon(
-                                    Icons.lock_outline_rounded,
-                                    color: cs.onSurface.withAlpha(140),
-                                    size: 20,
-                                  ),
-                                  suffixIcon: IconButton(
-                                    icon: Icon(
-                                      _obscurePassword
-                                          ? Icons.visibility_outlined
-                                          : Icons.visibility_off_outlined,
-                                      size: 20,
-                                      color: cs.onSurface.withAlpha(120),
-                                    ),
-                                    onPressed: () => setState(
-                                      () =>
-                                          _obscurePassword = !_obscurePassword,
-                                    ),
-                                  ),
-                                  border: InputBorder.none,
-                                  enabledBorder: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  errorBorder: InputBorder.none,
-                                  focusedErrorBorder: InputBorder.none,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 14,
-                                  ),
-                                ),
-                                validator: (v) =>
-                                    v == null || v.isEmpty
-                                        ? 'Введите пароль'
-                                        : null,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 24),
 
                         // Кнопка входа
                         SizedBox(
                           height: 52,
                           child: FilledButton(
+                            key: const Key('login_submit_btn'),
                             onPressed:
                                 authState.isLoading ? null : _handleLogin,
                             style: FilledButton.styleFrom(
@@ -400,6 +485,118 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Подсказки: регистрация по QR с чека и восстановление доступа через офис УК
+                        IosGlassCard(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                key: const Key('login_qr_register_hint'),
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  IosSquircleIcon(
+                                    icon: Icons.qr_code_scanner_rounded,
+                                    color: accent,
+                                    size: 36,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Нет аккаунта?',
+                                          style: TextStyle(
+                                            color: cs.onSurface,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          'Для регистрации отсканируйте QR-код «Кабинет жильца» на вашей квитанции или чеке.',
+                                          style: TextStyle(
+                                            color: cs.onSurface.withAlpha(175),
+                                            fontSize: 12.5,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                ),
+                                child: Divider(
+                                  height: 1,
+                                  color: cs.onSurface.withAlpha(18),
+                                ),
+                              ),
+                              InkWell(
+                                key: const Key('login_forgot_credentials_hint'),
+                                onTap: _showForgotCredentialsDialog,
+                                borderRadius: BorderRadius.circular(10),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const IosSquircleIcon(
+                                      icon: Icons.lock_reset_rounded,
+                                      color: Color(0xFF0077B6),
+                                      size: 36,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Забыли логин или пароль?',
+                                            style: TextStyle(
+                                              color: cs.onSurface,
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            'Для восстановления доступа обратитесь в офис вашей управляющей компании — специалисты помогут восстановить логин и пароль.',
+                                            style: TextStyle(
+                                              color:
+                                                  cs.onSurface.withAlpha(175),
+                                              fontSize: 12.5,
+                                              height: 1.35,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        left: 6,
+                                        top: 8,
+                                      ),
+                                      child: Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 18,
+                                        color: cs.onSurface.withAlpha(100),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],

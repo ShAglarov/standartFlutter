@@ -550,10 +550,100 @@ class ReceiptServiceLine {
       );
 }
 
+class ReceiptInfoQr {
+  final String key;
+  final String title;
+  final String url;
+
+  const ReceiptInfoQr({
+    required this.key,
+    required this.title,
+    required this.url,
+  });
+
+  factory ReceiptInfoQr.fromJson(Map<String, dynamic> j) => ReceiptInfoQr(
+        key: (j['key'] ?? '').toString(),
+        title: (j['title'] ?? j['label'] ?? '').toString(),
+        url: (j['url'] ?? '').toString(),
+      );
+}
+
+List<ReceiptInfoQr> _buildFallbackInfoQrs(
+  Map<String, String> org, {
+  String? accountQrInviteToken,
+}) {
+  final items = <ReceiptInfoQr>[];
+  final rawJkhUrl = (org['jkh_portal_url'] ?? '').trim();
+  final resolvedToken =
+      (accountQrInviteToken ?? org['account_qr_invite_token'] ?? '').trim();
+  final String jkhUrl;
+  if (rawJkhUrl.contains('?r=')) {
+    jkhUrl = rawJkhUrl;
+  } else if (resolvedToken.isNotEmpty) {
+    jkhUrl = ReceiptDataModel.buildJkhPortalUrl(resolvedToken);
+  } else if (rawJkhUrl.isNotEmpty) {
+    jkhUrl = rawJkhUrl;
+  } else {
+    jkhUrl = ReceiptDataModel.defaultJkhPortalUrl;
+  }
+  items.add(
+    ReceiptInfoQr(
+      key: 'jkh_portal',
+      title: 'Кабинет жильца',
+      url: jkhUrl,
+    ),
+  );
+
+  final channelUrl = (org['channel_url'] ?? '').trim();
+  final lowerChannel = channelUrl.toLowerCase();
+  if (channelUrl.isNotEmpty &&
+      (lowerChannel.startsWith('https://') ||
+          lowerChannel.startsWith('http://'))) {
+    final channelName = (org['channel_name'] ?? '').trim();
+    items.add(
+      ReceiptInfoQr(
+        key: 'org_channel',
+        title: channelName.isNotEmpty ? channelName : 'Канал УК',
+        url: channelUrl,
+      ),
+    );
+  }
+
+  var reqUrl = (org['public_requisites_url'] ?? '').trim();
+  if (reqUrl.isEmpty) {
+    final slug = (org['public_slug'] ?? '').trim();
+    if (slug.isNotEmpty) {
+      reqUrl = 'https://standart.teploservis05.ru/$slug';
+    }
+  }
+  if (reqUrl.isNotEmpty) {
+    items.add(
+      ReceiptInfoQr(
+        key: 'org_requisites',
+        title: 'Реквизиты УК',
+        url: reqUrl,
+      ),
+    );
+  }
+  return items;
+}
+
 /// Единая модель чека/квитанции (`GET /residents/me/receipt/{doc_id}`),
 /// полностью совпадающая с `ReceiptDataModel` в программе для работников
 /// (`teploservice_flutter`).
 class ReceiptDataModel {
+  static const String defaultJkhPortalUrl =
+      'https://standart.teploservis05.ru/jkh';
+
+  /// Строит персональную ссылку QR 1 («Кабинет жильца») для конкретного Л/С.
+  static String buildJkhPortalUrl([String? qrInviteToken]) {
+    final tok = (qrInviteToken ?? '').trim();
+    if (tok.isNotEmpty) {
+      return '$defaultJkhPortalUrl/?r=$tok';
+    }
+    return defaultJkhPortalUrl;
+  }
+
   final int docId;
   final String receiptScope; // operation | document
   final String receiptNumber;
@@ -561,6 +651,7 @@ class ReceiptDataModel {
   final String? paymentDate;
   final String? cashierName;
   final String? accountNumber;
+  final String? accountQrInviteToken;
   final String? fio;
   final String? address;
   final double? area;
@@ -587,6 +678,7 @@ class ReceiptDataModel {
   final String? qrBytesBase64;
   final double qrAmount;
   final String? qrError;
+  final List<ReceiptInfoQr> infoQrs;
   final Map<String, String> org;
   final bool isOfflinePending;
   final bool targetedPayment;
@@ -599,6 +691,7 @@ class ReceiptDataModel {
     this.paymentDate,
     this.cashierName,
     this.accountNumber,
+    this.accountQrInviteToken,
     this.fio,
     this.address,
     this.area,
@@ -625,10 +718,47 @@ class ReceiptDataModel {
     this.qrBytesBase64,
     required this.qrAmount,
     this.qrError,
+    this.infoQrs = const [],
     required this.org,
     this.isOfflinePending = false,
     this.targetedPayment = false,
   });
+
+  static bool _isSafeHttpUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return false;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return false;
+    final s = uri.scheme.toLowerCase();
+    return s == 'https' || s == 'http';
+  }
+
+  /// Всегда возвращает список информационных QR (с сервера или собранный из реквизитов).
+  /// Если у Л/С известен персональный `accountQrInviteToken`, гарантирует `?r={token}` в QR 1.
+  List<ReceiptInfoQr> get effectiveInfoQrs {
+    final baseList = infoQrs.isEmpty
+        ? _buildFallbackInfoQrs(
+            org,
+            accountQrInviteToken: accountQrInviteToken,
+          )
+        : infoQrs;
+    final safeList = baseList.where((e) => _isSafeHttpUrl(e.url)).toList();
+    final tok = (accountQrInviteToken ?? org['account_qr_invite_token'] ?? '').trim();
+    if (tok.isEmpty) return safeList;
+    final personalUrl = buildJkhPortalUrl(tok);
+    return safeList.map((item) {
+      if (item.key == 'jkh_portal' &&
+          !item.url.contains('?r=') &&
+          !item.url.contains('&r=')) {
+        return ReceiptInfoQr(
+          key: item.key,
+          title: item.title,
+          url: personalUrl,
+        );
+      }
+      return item;
+    }).toList();
+  }
 
   factory ReceiptDataModel.fromJson(
     Map<String, dynamic> j, {
@@ -637,6 +767,22 @@ class ReceiptDataModel {
     final orgRaw = j['org'] is Map
         ? Map<String, dynamic>.from(j['org'] as Map)
         : const <String, dynamic>{};
+    final orgStrings = orgRaw.map((k, v) => MapEntry(k, (v ?? '').toString()));
+    final rawToken = (j['account_qr_invite_token'] ??
+            orgStrings['account_qr_invite_token'] ??
+            '')
+        .toString()
+        .trim();
+    final topJkhUrl = (j['jkh_portal_url'] ?? '').toString().trim();
+    if (topJkhUrl.isNotEmpty &&
+        (!(orgStrings['jkh_portal_url'] ?? '').contains('?r=') ||
+            (orgStrings['jkh_portal_url'] ?? '').trim().isEmpty)) {
+      orgStrings['jkh_portal_url'] = topJkhUrl;
+    }
+    if (rawToken.isNotEmpty &&
+        (orgStrings['account_qr_invite_token'] ?? '').trim().isEmpty) {
+      orgStrings['account_qr_invite_token'] = rawToken;
+    }
 
     final services = ((j['services'] as List?) ?? const [])
         .whereType<Map>()
@@ -696,6 +842,7 @@ class ReceiptDataModel {
       paymentDate: j['payment_date']?.toString(),
       cashierName: j['cashier_name']?.toString().trim(),
       accountNumber: j['account_number']?.toString(),
+      accountQrInviteToken: rawToken.isNotEmpty ? rawToken : null,
       fio: j['fio']?.toString(),
       address: j['address']?.toString(),
       area: j['area'] != null ? _toDouble(j['area']) : null,
@@ -748,7 +895,12 @@ class ReceiptDataModel {
       qrBytesBase64: j['qr_bytes']?.toString(),
       qrAmount: _toDouble(j['qr_amount'] ?? totalDebt),
       qrError: j['qr_error']?.toString(),
-      org: orgRaw.map((k, v) => MapEntry(k, (v ?? '').toString())),
+      infoQrs: (((j['info_qrs'] ?? j['info_qr_codes']) as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => ReceiptInfoQr.fromJson(Map<String, dynamic>.from(e)))
+          .where((e) => e.url.trim().isNotEmpty)
+          .toList(),
+      org: orgStrings,
       isOfflinePending: isOfflinePending || j['is_offline_pending'] == true,
       targetedPayment: j['targeted_payment'] == true,
     );
@@ -795,6 +947,7 @@ class ReceiptDataModel {
       paymentDate: paymentDate,
       cashierName: (cleaned != null && cleaned.isNotEmpty) ? cleaned : null,
       accountNumber: accountNumber,
+      accountQrInviteToken: accountQrInviteToken,
       fio: fio,
       address: address,
       area: area,
@@ -821,6 +974,7 @@ class ReceiptDataModel {
       qrBytesBase64: qrBytesBase64,
       qrAmount: qrAmount,
       qrError: qrError,
+      infoQrs: infoQrs,
       org: org,
       isOfflinePending: isOfflinePending,
       targetedPayment: targetedPayment,

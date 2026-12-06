@@ -73,15 +73,19 @@ class ReceiptPdfGenerator {
     };
   }
 
-  /// Извлекает CP1251-байты QR-кода (с сервера или кодируя `qrString` в CP1251).
+  /// Извлекает байты платёжного QR-кода по ГОСТ Р 56042-2014 (`ST00011` -> CP1251, `ST00012` / URL -> UTF-8).
   static Uint8List? qrPayloadBytes(String? qrBytesB64, String? qrString) {
-    if (qrBytesB64 != null && qrBytesB64.isNotEmpty) {
+    if (qrBytesB64 != null && qrBytesB64.trim().isNotEmpty) {
       try {
-        return base64Decode(qrBytesB64);
+        final decoded = base64Decode(qrBytesB64.trim());
+        if (decoded.isNotEmpty) return decoded;
       } catch (_) {}
     }
     if (qrString != null && qrString.isNotEmpty) {
-      return cp1251Encode(qrString);
+      if (qrString.startsWith('ST00011')) {
+        return cp1251Encode(qrString);
+      }
+      return Uint8List.fromList(utf8.encode(qrString));
     }
     return null;
   }
@@ -208,7 +212,7 @@ class ReceiptPdfGenerator {
               child: pw.SizedBox(
                 width: contentW,
                 height: halfH - 8,
-                child: _styledReceiptBlock(data, style: style, compact: false, qrSize: 82),
+                child: _styledReceiptBlock(data, style: style, compact: false, qrSize: 66),
               ),
             ),
           ],
@@ -317,7 +321,7 @@ class ReceiptPdfGenerator {
                   data,
                   style: style,
                   compact: false,
-                  qrSize: 78,
+                  qrSize: 64,
                   copyBadge: 'ЭКЗЕМПЛЯР АБОНЕНТА',
                 ),
               ),
@@ -332,7 +336,7 @@ class ReceiptPdfGenerator {
                   data,
                   style: style,
                   compact: false,
-                  qrSize: 78,
+                  qrSize: 64,
                   copyBadge: 'ЭКЗЕМПЛЯР КАССИРА',
                 ),
               ),
@@ -786,6 +790,17 @@ class ReceiptPdfGenerator {
             if (hasDebt) ...[
               pw.SizedBox(height: 5),
               _qrSection(data, qrPt, fs - 0.8),
+            ],
+
+            if (data.effectiveInfoQrs.isNotEmpty) ...[
+              pw.SizedBox(height: 5),
+              _infoQrStripPdf(
+                data,
+                qrSize: narrow ? 34.0 : 46.0,
+                fs: fs - 1.1,
+                thermal: true,
+                showHeading: !narrow,
+              ),
             ],
 
             if (isPd4Style) ...[
@@ -1285,6 +1300,17 @@ class ReceiptPdfGenerator {
             ),
           ),
 
+          // ── 5b. 3 информационных QR-кода (всегда, даже без долга) ──
+          if (data.effectiveInfoQrs.isNotEmpty) ...[
+            pw.SizedBox(height: compact ? 2.5 : (fullPage ? 6 : 3.5)),
+            _infoQrStripPdf(
+              data,
+              qrSize: fullPage ? 52.0 : (compact ? 25.0 : 28.0),
+              fs: fullPage ? 7.2 : (compact ? 4.8 : 5.4),
+              showHeading: fullPage,
+            ),
+          ],
+
           // ── 6. Линия подписи на подробных листах (Полный А4 / 1/2 А4 / 2 копии А4) ──
           if (!compact) ...[
             pw.SizedBox(height: fullPage ? 8 : 3),
@@ -1573,6 +1599,16 @@ class ReceiptPdfGenerator {
               ],
             ),
           ),
+
+          if (data.effectiveInfoQrs.isNotEmpty) ...[
+            pw.SizedBox(height: compact ? 2.5 : (fullPage ? 6 : 3.5)),
+            _infoQrStripPdf(
+              data,
+              qrSize: fullPage ? 52.0 : (compact ? 25.0 : 28.0),
+              fs: fullPage ? 7.2 : (compact ? 4.8 : 5.4),
+              showHeading: fullPage,
+            ),
+          ],
 
           if (bankShort.isNotEmpty) ...[
             pw.SizedBox(height: 3),
@@ -1951,6 +1987,16 @@ class ReceiptPdfGenerator {
             ),
           ),
 
+          if (data.effectiveInfoQrs.isNotEmpty) ...[
+            pw.SizedBox(height: compact ? 2.0 : (fullPage ? 5 : 3.0)),
+            _infoQrStripPdf(
+              data,
+              qrSize: fullPage ? 50.0 : (compact ? 24.0 : 28.0),
+              fs: fullPage ? 7.0 : (compact ? 4.6 : 5.4),
+              showHeading: fullPage,
+            ),
+          ],
+
           if (!compact) ...[
             pw.SizedBox(height: fullPage ? 6 : 2.5),
             pw.Row(
@@ -2320,6 +2366,17 @@ class ReceiptPdfGenerator {
                     ),
                   ),
 
+                  if (data.effectiveInfoQrs.isNotEmpty) ...[
+                    pw.SizedBox(height: compact ? 2.0 : (fullPage ? 5 : 3.0)),
+                    _infoQrStripPdf(
+                      data,
+                      qrSize: fullPage ? 48.0 : (compact ? 25.0 : 34.0),
+                      fs: fullPage ? 6.8 : (compact ? 4.5 : 5.6),
+                      showHeading: fullPage,
+                    ),
+                    pw.SizedBox(height: compact ? 1.5 : 3.0),
+                  ],
+
                   // Подпись плательщика по стандарту ПД-4
                   if (!compact)
                     pw.Padding(
@@ -2603,6 +2660,17 @@ class ReceiptPdfGenerator {
               ],
             ),
           ),
+
+          if (data.effectiveInfoQrs.isNotEmpty) ...[
+            pw.SizedBox(height: compact ? 2.0 : (fullPage ? 5 : 3.0)),
+            _infoQrStripPdf(
+              data,
+              qrSize: fullPage ? 50.0 : (compact ? 24.0 : 28.0),
+              fs: fullPage ? 7.0 : (compact ? 4.6 : 5.4),
+              showHeading: fullPage,
+            ),
+            pw.SizedBox(height: 2),
+          ],
 
           _dashedHorizontal(dashWidth),
           pw.SizedBox(height: 2),
@@ -2932,6 +3000,92 @@ class ReceiptPdfGenerator {
         note,
         textAlign: pw.TextAlign.center,
         style: pw.TextStyle(fontSize: fs, color: _muted),
+      ),
+    );
+  }
+
+  /// Полоса из до 3 информационных QR-кодов (Кабинет жильца, Канал УК, Реквизиты УК).
+  /// Отображается ВСЕГДА — независимо от наличия задолженности.
+  static pw.Widget _infoQrStripPdf(
+    ReceiptDataModel data, {
+    required double qrSize,
+    required double fs,
+    bool thermal = false,
+    bool showHeading = false,
+  }) {
+    final items = data.effectiveInfoQrs
+        .where((e) => e.url.trim().isNotEmpty)
+        .take(3)
+        .toList();
+    if (items.isEmpty) return pw.SizedBox.shrink();
+
+    final compactQr = qrSize <= 42.0;
+    final labelFs = fs.clamp(4.4, 8.0);
+
+    return pw.Container(
+      padding: pw.EdgeInsets.symmetric(
+        horizontal: thermal ? 1.5 : 3.0,
+        vertical: thermal ? 2.5 : 2.0,
+      ),
+      decoration: const pw.BoxDecoration(
+        border: pw.Border(
+          top: pw.BorderSide(color: _hairline, width: 0.5),
+        ),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+        mainAxisSize: pw.MainAxisSize.min,
+        children: [
+          if (showHeading) ...[
+            pw.Text(
+              'Полезные сервисы (отсканируйте камерой телефона):',
+              textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(
+                fontSize: labelFs + 0.3,
+                fontWeight: pw.FontWeight.bold,
+                color: _muted,
+              ),
+            ),
+            pw.SizedBox(height: 3),
+          ],
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              for (final item in items)
+                pw.Expanded(
+                  child: pw.Column(
+                    mainAxisSize: pw.MainAxisSize.min,
+                    crossAxisAlignment: pw.CrossAxisAlignment.center,
+                    children: [
+                      pw.Container(
+                        padding: const pw.EdgeInsets.all(1.0),
+                        decoration: pw.BoxDecoration(
+                          border: pw.Border.all(color: _hairline, width: 0.4),
+                          borderRadius: pw.BorderRadius.circular(1.5),
+                        ),
+                        child: pdfUrlQrCode(
+                          item.url,
+                          size: qrSize,
+                          compact: compactQr,
+                        ),
+                      ),
+                      pw.SizedBox(height: 1.5),
+                      pw.Text(
+                        item.title,
+                        textAlign: pw.TextAlign.center,
+                        maxLines: 2,
+                        style: pw.TextStyle(
+                          fontSize: labelFs,
+                          fontWeight: pw.FontWeight.bold,
+                          color: _ink,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

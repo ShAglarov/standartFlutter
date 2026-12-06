@@ -1,30 +1,54 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:teploservice_flutter/main.dart';
+import 'package:teploservice_flutter/providers/auth_providers.dart';
+import 'package:teploservice_flutter/screens/login_screen.dart';
+import 'package:teploservice_flutter/services/secure_storage_service.dart';
+import 'package:teploservice_flutter/services/server_manager.dart';
+
+class _SmokeStorage extends SecureStorageService {
+  @override
+  Future<String?> getAccessToken() async => null;
+
+  @override
+  Future<String?> getRefreshToken() async => null;
+
+  @override
+  Future<bool> getRememberMe() async => false;
+
+  @override
+  Future<String?> getSavedUsername() async => null;
+
+  @override
+  Future<String?> getSavedPassword() async => null;
+}
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('MyApp boots inside ProviderScope and displays LoginScreen',
+      (WidgetTester tester) async {
+    final mem = <String, String>{};
+    final serverManager = ServerManagerNotifier(
+      read: (k) async => mem[k],
+      write: (k, v) async => mem[k] = v,
+      onServerSwitch: () async {},
+    );
+    await serverManager.init();
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          serverManagerProvider.overrideWithValue(serverManager),
+          secureStorageServiceProvider.overrideWithValue(_SmokeStorage()),
+          authProvider.overrideWithValue(
+            AuthState(status: AuthStatus.unauthenticated, isLoading: false),
+          ),
+        ],
+        child: const MyApp(),
+      ),
+    );
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Кабинет жильца'), findsOneWidget);
   });
 }

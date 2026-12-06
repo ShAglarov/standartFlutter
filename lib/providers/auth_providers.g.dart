@@ -19,7 +19,7 @@ final class AuthProvider extends $NotifierProvider<Auth, AuthState> {
         argument: null,
         retry: null,
         name: r'authProvider',
-        isAutoDispose: true,
+        isAutoDispose: false,
         dependencies: null,
         $allTransitiveDependencies: null,
       );

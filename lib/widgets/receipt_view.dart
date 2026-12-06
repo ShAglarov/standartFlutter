@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:printing/printing.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/receipt_models.dart';
 import '../services/file_export_helper.dart';
@@ -1469,6 +1470,18 @@ class _ResidentReceiptDialogState
                   ),
               ],
 
+              // 3 информационных QR-кода (всегда, независимо от наличия задолженности)
+              if (d.effectiveInfoQrs.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                _buildInfoQrsStrip(
+                  d,
+                  qrSize: 82,
+                  fs: 10.5,
+                  showHeading: true,
+                  widgetKey: const Key('receipt_info_qrs_strip'),
+                ),
+              ],
+
               // Банковские реквизиты / Подпись ПД-4 / Футер ККТ
               if (isPd4Style) ...[
                 const SizedBox(height: 10),
@@ -2520,10 +2533,124 @@ class _ResidentReceiptDialogState
                           ),
                       ],
                     ),
+                    if (d.effectiveInfoQrs.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      _buildInfoQrsStrip(
+                        d,
+                        qrSize: compact ? 22 : 34,
+                        fs: (fs - 1.4).clamp(4.6, 8.0),
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openInfoQrUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+  }
+
+  Widget _buildInfoQrsStrip(
+    ReceiptDataModel d, {
+    required double qrSize,
+    required double fs,
+    bool showHeading = false,
+    Key? widgetKey,
+  }) {
+    final items = d.effectiveInfoQrs
+        .where((e) => e.url.trim().isNotEmpty)
+        .take(3)
+        .toList();
+    if (items.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      key: widgetKey,
+      padding: EdgeInsets.only(top: showHeading ? 8 : 3),
+      decoration: const BoxDecoration(
+        border: Border(
+          top: BorderSide(color: Color(0xFFE3E7EE), width: 0.7),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showHeading) ...[
+            Text(
+              'Полезные сервисы (отсканируйте камерой или нажмите)',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: fs,
+                fontWeight: FontWeight.w700,
+                color: Colors.black54,
+              ),
+            ),
+            const SizedBox(height: 6),
+          ],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final item in items)
+                Expanded(
+                  child: Tooltip(
+                    message: item.url,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => _openInfoQrUrl(item.url),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 1,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                border: Border.all(
+                                  color: const Color(0xFFE3E7EE),
+                                  width: 0.6,
+                                ),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: QrImageView(
+                                data: item.url,
+                                size: qrSize,
+                                padding: EdgeInsets.all(qrSize >= 60 ? 3 : 1),
+                                backgroundColor: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              item.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: fs,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.black87,
+                                height: 1.15,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ),
@@ -2661,27 +2788,40 @@ class _ResidentReceiptDialogState
           ),
           Expanded(
             child: ClipRect(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      child: _miniPeriodAndDebtSection(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _miniPeriodAndDebtSection(
+                            d,
+                            fs: fs,
+                            compact: compact,
+                            showMonthRows: false,
+                          ),
+                        ),
+                        if (_hasQrPayload(d))
+                          ReceiptView.buildQrWidget(
+                            d.qrBytesBase64,
+                            d.qrString,
+                            compact ? 38 : 56,
+                            padding: 2,
+                          ),
+                      ],
+                    ),
+                    if (d.effectiveInfoQrs.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      _buildInfoQrsStrip(
                         d,
-                        fs: fs,
-                        compact: compact,
-                        showMonthRows: false,
+                        qrSize: compact ? 22 : 34,
+                        fs: (fs - 1.4).clamp(4.6, 8.0),
                       ),
-                    ),
-                  ),
-                  if (_hasQrPayload(d))
-                    ReceiptView.buildQrWidget(
-                      d.qrBytesBase64,
-                      d.qrString,
-                      compact ? 38 : 56,
-                      padding: 2,
-                    ),
-                ],
+                    ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -2829,6 +2969,14 @@ class _ResidentReceiptDialogState
                           ),
                       ],
                     ),
+                    if (d.effectiveInfoQrs.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      _buildInfoQrsStrip(
+                        d,
+                        qrSize: compact ? 22 : 34,
+                        fs: (fs - 1.3).clamp(4.6, 8.0),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -3112,11 +3260,20 @@ class _ResidentReceiptDialogState
                                   ),
                               ],
                             ),
+                            if (d.effectiveInfoQrs.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              _buildInfoQrsStrip(
+                                d,
+                                qrSize: compact ? 20 : 30,
+                                fs: (fs - 1.4).clamp(4.5, 7.6),
+                              ),
+                            ],
                           ],
                         ),
                       ),
                     ),
                   ),
+                  const SizedBox(height: 2),
                   Text(
                     'Подпись плательщика ____________   ${formatDateRu(d.paymentDate ?? d.periodDate)}',
                     maxLines: 1,
@@ -3284,27 +3441,40 @@ class _ResidentReceiptDialogState
             ),
           Expanded(
             child: ClipRect(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      child: _miniPeriodAndDebtSection(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _miniPeriodAndDebtSection(
+                            d,
+                            fs: fs,
+                            compact: compact,
+                            showMonthRows: true,
+                          ),
+                        ),
+                        if (_hasQrPayload(d))
+                          ReceiptView.buildQrWidget(
+                            d.qrBytesBase64,
+                            d.qrString,
+                            compact ? 36 : 52,
+                            padding: 2,
+                          ),
+                      ],
+                    ),
+                    if (d.effectiveInfoQrs.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      _buildInfoQrsStrip(
                         d,
-                        fs: fs,
-                        compact: compact,
-                        showMonthRows: true,
+                        qrSize: compact ? 20 : 32,
+                        fs: (fs - 1.3).clamp(4.5, 7.8),
                       ),
-                    ),
-                  ),
-                  if (_hasQrPayload(d))
-                    ReceiptView.buildQrWidget(
-                      d.qrBytesBase64,
-                      d.qrString,
-                      compact ? 36 : 52,
-                      padding: 2,
-                    ),
-                ],
+                    ],
+                  ],
+                ),
               ),
             ),
           ),

@@ -20,6 +20,8 @@ class AppConstants {
   
   // Resident Endpoints
   static const String residentLogin = '/residents/login';
+  static const String residentInvite = '/residents/invite';
+  static const String residentRegister = '/residents/register';
   static const String residentMe = '/residents/me';
   static const String residentIncidents = '/residents/me/incidents';
   static const String residentManagementCompany = '/residents/me/management-company';
@@ -31,4 +33,7 @@ class AppConstants {
   static const String accessTokenKey = 'access_token';
   static const String refreshTokenKey = 'refresh_token';
   static const String userProfileKey = 'user_profile';
+  static const String rememberMeKey = 'remember_me';
+  static const String savedUsernameKey = 'saved_resident_username';
+  static const String savedPasswordKey = 'saved_resident_password';
 }

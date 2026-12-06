@@ -217,6 +217,33 @@ class ServerManagerNotifier extends ChangeNotifier {
       }
     }
 
+    // На Web выбор сервера скрыт на экране входа — всегда синхронизируем
+    // дефолтный/устаревший сервер с актуальным same-origin URL развёртывания,
+    // чтобы старый кэш (например, api.teploservis05.ru) не блокировал вход по CORS.
+    if (kIsWeb) {
+      final expectedWebUrl = defaultBaseUrlForPlatform();
+      if (servers.isEmpty ||
+          servers.any((s) =>
+              s.id == 'default-teploservis05' ||
+              s.id == 'default-standart-web' ||
+              s.url.contains('api.teploservis05.ru'))) {
+        final webServer = ServerEntry(
+          id: 'default-standart-web',
+          name: 'Кабинет жильца',
+          url: expectedWebUrl,
+        );
+        servers = [webServer];
+        await _saveServers(servers);
+        await _write(_activeIdKey, webServer.id);
+        await _write(_migrationKey, 'true');
+        _updateState(ServerManagerState(
+          servers: servers,
+          activeServerId: webServer.id,
+        ));
+        return;
+      }
+    }
+
     // Миграция: при первом запуске создаём дефолтный сервер
     if (migrationDone != 'true' && servers.isEmpty) {
       final defaultServer = ServerEntry(

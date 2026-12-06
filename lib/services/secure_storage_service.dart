@@ -109,6 +109,42 @@ class SecureStorageService {
     return await _safeRead(_deviceIdKey);
   }
 
+  /// Сохраняет или очищает учётные данные жильца для опции «Запомнить вход».
+  Future<void> saveRememberedCredentials({
+    required String username,
+    required String password,
+    required bool rememberMe,
+  }) async {
+    await _safeWrite(AppConstants.rememberMeKey, rememberMe ? '1' : '0');
+    if (rememberMe) {
+      await _safeWrite(AppConstants.savedUsernameKey, username.trim());
+      await _safeWrite(AppConstants.savedPasswordKey, password);
+    } else {
+      await _safeDelete(AppConstants.savedUsernameKey);
+      await _safeDelete(AppConstants.savedPasswordKey);
+    }
+  }
+
+  /// По умолчанию включено (`true`), чтобы жильцу не приходилось каждый раз вводить пароль.
+  Future<bool> getRememberMe() async {
+    final v = await _safeRead(AppConstants.rememberMeKey);
+    if (v == null || v.isEmpty) return true;
+    return v == '1' || v.toLowerCase() == 'true';
+  }
+
+  Future<String?> getSavedUsername() async {
+    return await _safeRead(AppConstants.savedUsernameKey);
+  }
+
+  Future<String?> getSavedPassword() async {
+    return await _safeRead(AppConstants.savedPasswordKey);
+  }
+
+  Future<void> clearSavedCredentials() async {
+    await _safeDelete(AppConstants.savedUsernameKey);
+    await _safeDelete(AppConstants.savedPasswordKey);
+  }
+
   /// Проверяет, является ли текущий токен резидентским (жильца).
   /// JWT sub='resident:<id>' — жилец, sub=<number> — сотрудник.
   Future<bool> isResidentToken() async {

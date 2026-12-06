@@ -25,7 +25,9 @@ final dioProvider = Provider<Dio>((ref) {
   final eventService = ref.watch(eventServiceProvider);
   final deviceIdService = ref.watch(deviceIdServiceProvider);
   
-  dio.interceptors.add(AuthInterceptor(storageService, eventService, deviceIdService));
+  dio.interceptors.add(
+    AuthInterceptor(storageService, eventService, deviceIdService, currentBaseUrl),
+  );
 
   return dio;
 });
@@ -35,22 +37,29 @@ class AuthInterceptor extends Interceptor {
   final SecureStorageService _storageService;
   final EventService _eventService;
   final DeviceIdService _deviceIdService;
+  final String _baseUrl;
 
   /// Mutex: if a refresh is already in progress, other 401 handlers wait for it.
-  Completer<bool>? _refreshCompleter;
+  Completer<_RefreshResult>? _refreshCompleter;
   
   /// Флаг: фоновое обновление уже запущено (чтобы не запускать параллельно из onRequest)
   bool _proactiveRefreshInProgress = false;
 
-  AuthInterceptor(this._storageService, this._eventService, this._deviceIdService);
+  AuthInterceptor(
+    this._storageService,
+    this._eventService,
+    this._deviceIdService,
+    this._baseUrl,
+  );
 
   @override
   Future<void> onRequest(
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    final token = await _storageService.getAccessToken();
-    if (token != null) {
+    final skipAuth = options.extra['skipAuth'] == true;
+    final token = skipAuth ? null : await _storageService.getAccessToken();
+    if (token != null && token.isNotEmpty) {
       options.headers['Authorization'] = 'Bearer $token';
       
       // Проактивная проверка: если до истечения < 5 минут — запускаем фоновый refresh
@@ -88,9 +97,27 @@ class AuthInterceptor extends Interceptor {
         return handler.next(err);
       }
 
-      // Try silent refresh
-      final refreshed = await _tryRefreshToken();
-      if (refreshed) {
+      // Если параллельный refresh уже сохранил более свежий токен — сразу ретраим без повторного /auth/refresh
+      final currentStoredToken = await _storageService.getAccessToken();
+      if (currentStoredToken != null &&
+          currentStoredToken.isNotEmpty &&
+          'Bearer $currentStoredToken' != sentToken) {
+        try {
+          final opts = err.requestOptions;
+          opts.headers['Authorization'] = 'Bearer $currentStoredToken';
+          final dio = Dio(BaseOptions(
+            baseUrl: opts.baseUrl,
+            connectTimeout: opts.connectTimeout,
+            receiveTimeout: opts.receiveTimeout,
+          ));
+          final response = await dio.fetch(opts);
+          return handler.resolve(response);
+        } catch (_) {}
+      }
+
+      // Try silent refresh (и при 401/403 refresh-токена — тихий автовход, если включён «Запомнить вход»)
+      final refreshRes = await _tryRefreshToken();
+      if (refreshRes == _RefreshResult.refreshed) {
         // Retry the original request with the new token
         try {
           final newToken = await _storageService.getAccessToken();
@@ -128,8 +155,11 @@ class AuthInterceptor extends Interceptor {
           }
           return handler.next(err);
         }
+      } else if (refreshRes == _RefreshResult.networkError) {
+        // Временная ошибка сети — НЕ стираем токены и не выбрасываем пользователя
+        return handler.next(err);
       } else {
-        // Refresh failed — session is truly expired, log out
+        // Refresh failed with auth error — session is truly expired, log out
         await _storageService.clearAuthData();
         _eventService.fire(AppEvent.logout);
         return handler.next(err);
@@ -181,59 +211,102 @@ class AuthInterceptor extends Interceptor {
     }
   }
 
-  /// Attempts to refresh the access token using the stored refresh token.
-  /// Returns true on success (new tokens saved), false on failure.
-  /// Uses a Completer mutex so concurrent 401s trigger only one refresh call.
-  Future<bool> _tryRefreshToken() async {
+  /// Attempts to refresh the access token using the stored refresh token,
+  /// falling back to silent re-login if «Запомнить вход» is enabled.
+  Future<_RefreshResult> _tryRefreshToken() async {
     // If another request is already refreshing, wait for it
     if (_refreshCompleter != null) {
       return _refreshCompleter!.future;
     }
 
-    _refreshCompleter = Completer<bool>();
+    _refreshCompleter = Completer<_RefreshResult>();
 
     try {
-      final refreshToken = await _storageService.getRefreshToken();
-      if (refreshToken == null || refreshToken.isEmpty) {
-        _refreshCompleter!.complete(false);
-        return false;
-      }
-
       final dio = Dio(BaseOptions(
-        baseUrl: AppConstants.baseUrl,
+        baseUrl: _baseUrl,
         connectTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(seconds: 15),
       ));
 
-      final response = await dio.post(
-        AppConstants.refresh,
-        data: {'refresh_token': refreshToken},
-      );
-
-      if (response.statusCode == 200 && response.data != null) {
-        final newAccessToken = response.data['access_token'] as String?;
-        final newRefreshToken = response.data['refresh_token'] as String?;
-
-        if (newAccessToken != null) {
-          await _storageService.saveAccessToken(newAccessToken);
+      final refreshToken = await _storageService.getRefreshToken();
+      if (refreshToken != null && refreshToken.isNotEmpty) {
+        try {
+          final response = await dio.post(
+            AppConstants.refresh,
+            data: {'refresh_token': refreshToken},
+          );
+          if (response.statusCode == 200 && response.data != null) {
+            final newAccessToken = response.data['access_token'] as String?;
+            final newRefreshToken = response.data['refresh_token'] as String?;
+            if (newAccessToken != null) {
+              await _storageService.saveAccessToken(newAccessToken);
+            }
+            if (newRefreshToken != null) {
+              await _storageService.saveRefreshToken(newRefreshToken);
+            }
+            print('🔄 [AuthInterceptor] Token refreshed successfully');
+            _refreshCompleter!.complete(_RefreshResult.refreshed);
+            return _RefreshResult.refreshed;
+          }
+        } on DioException catch (e) {
+          final status = e.response?.statusCode;
+          if (status == null || status >= 500) {
+            print('⚠️ [AuthInterceptor] Refresh transient error: $e');
+            _refreshCompleter!.complete(_RefreshResult.networkError);
+            return _RefreshResult.networkError;
+          }
+          // 401/403 — refresh token истёк, пробуем тихий автовход ниже
         }
-        if (newRefreshToken != null) {
-          await _storageService.saveRefreshToken(newRefreshToken);
-        }
-
-        print('🔄 [AuthInterceptor] Token refreshed successfully');
-        _refreshCompleter!.complete(true);
-        return true;
       }
 
-      _refreshCompleter!.complete(false);
-      return false;
+      // Тихий автовход по сохранённым учётным данным (если включён «Запомнить вход»)
+      final remember = await _storageService.getRememberMe();
+      if (remember) {
+        final savedUser = await _storageService.getSavedUsername();
+        final savedPass = await _storageService.getSavedPassword();
+        if (savedUser != null &&
+            savedUser.isNotEmpty &&
+            savedPass != null &&
+            savedPass.isNotEmpty) {
+          try {
+            final loginResp = await dio.post(
+              AppConstants.residentLogin,
+              data: {'username': savedUser, 'password': savedPass},
+              options: Options(contentType: Headers.formUrlEncodedContentType),
+            );
+            if (loginResp.statusCode == 200 && loginResp.data is Map) {
+              final newAccess = loginResp.data['access_token'] as String?;
+              final newRefresh = loginResp.data['refresh_token'] as String?;
+              if (newAccess != null) {
+                await _storageService.saveAccessToken(newAccess);
+              }
+              if (newRefresh != null) {
+                await _storageService.saveRefreshToken(newRefresh);
+              }
+              print('🔄 [AuthInterceptor] Silent re-login succeeded');
+              _refreshCompleter!.complete(_RefreshResult.refreshed);
+              return _RefreshResult.refreshed;
+            }
+          } on DioException catch (e) {
+            final status = e.response?.statusCode;
+            if (status == null || status >= 500) {
+              _refreshCompleter!.complete(_RefreshResult.networkError);
+              return _RefreshResult.networkError;
+            }
+          }
+        }
+      }
+
+      _refreshCompleter!.complete(_RefreshResult.authFailed);
+      return _RefreshResult.authFailed;
     } catch (e) {
       print('❌ [AuthInterceptor] Token refresh failed: $e');
-      _refreshCompleter!.complete(false);
-      return false;
+      _refreshCompleter!.complete(_RefreshResult.networkError);
+      return _RefreshResult.networkError;
     } finally {
       _refreshCompleter = null;
     }
   }
 }
+
+enum _RefreshResult { refreshed, networkError, authFailed }

@@ -19,40 +19,69 @@ class ResidentAuthService {
 
   /// Авторизация жильца через POST /residents/login
   Future<ResidentLoginResponse> login(String username, String password) async {
-    // Clear old tokens before login attempt
-    await _storage.deleteAccessToken();
-    await _storage.deleteRefreshToken();
+    final trimmedUser = username.trim();
+    final normalizedUser =
+        trimmedUser.contains('@') ? trimmedUser.toLowerCase() : trimmedUser;
 
     try {
-      print('🚀 [ResidentAuth] Login to: ${AppConstants.baseUrl}${AppConstants.residentLogin}');
       final response = await _dio.post(
         AppConstants.residentLogin,
         data: {
-          'username': username,
+          'username': normalizedUser,
           'password': password,
         },
         options: Options(
           contentType: Headers.formUrlEncodedContentType,
+          extra: const {'skipAuth': true},
         ),
       );
 
-      print('✅ [ResidentAuth] Login successful for: $username');
       final loginResponse = ResidentLoginResponse.fromJson(response.data);
 
       await _storage.saveAccessToken(loginResponse.accessToken);
-      if (loginResponse.refreshToken != null) {
+      if (loginResponse.refreshToken != null &&
+          loginResponse.refreshToken!.isNotEmpty) {
         await _storage.saveRefreshToken(loginResponse.refreshToken!);
       }
 
       return loginResponse;
-    } on DioException catch (e) {
-      print('❌ [ResidentAuth] Login failed: ${e.message}');
-      if (e.response != null) {
-        print('    Status: ${e.response?.statusCode}');
-        print('    Data: ${e.response?.data}');
-      }
+    } on DioException {
       rethrow;
     }
+  }
+
+  /// Проверка персонального QR-инвайта с квитанции/чека (`GET /residents/invite/{token}`).
+  ///
+  /// По 152-ФЗ сервер возвращает только название УК, адрес, квартиру, Л/С и статус
+  /// доступности регистрации — никаких ПДн или сумм долга до авторизации.
+  Future<ResidentInviteInfo> lookupInvite(String qrInviteToken) async {
+    final encoded = Uri.encodeComponent(qrInviteToken.trim());
+    final response = await _dio.get('${AppConstants.residentInvite}/$encoded');
+    return ResidentInviteInfo.fromJson(
+      Map<String, dynamic>.from(response.data as Map),
+    );
+  }
+
+  /// Закрытая регистрация жильца строго по персональному QR-токену Л/С
+  /// (создаёт заявку со статусом PENDING на проверку администратору УК).
+  Future<Map<String, dynamic>> registerResident({
+    required String qrInviteToken,
+    required String fullName,
+    required String email,
+    required String phoneNumber,
+    required String password,
+  }) async {
+    final response = await _dio.post(
+      AppConstants.residentRegister,
+      data: {
+        'qr_invite_token': qrInviteToken.trim(),
+        'full_name': fullName.trim(),
+        'email': email.trim().toLowerCase(),
+        'phone_number': phoneNumber.trim(),
+        'password': password,
+      },
+    );
+    return Map<String, dynamic>.from(response.data as Map);
   }
 
   /// Получение профиля текущего жильца
@@ -77,6 +106,7 @@ class ResidentAuthService {
 
   Future<void> logout() async {
     await _storage.clearAuthData();
+    await _storage.clearSavedCredentials();
   }
 
   /// Получение управляющей компании дома жильца
@@ -219,6 +249,54 @@ class ResidentDebt {
           .toList(),
     );
   }
+}
+
+/// Неперсональные сведения по QR-инвайту с квитанции/чека (`GET /residents/invite/{token}`).
+/// Соответствует 152-ФЗ: только УК, дом, квартира, Л/С и статус регистрации.
+class ResidentInviteInfo {
+  final bool valid;
+  final String organizationName;
+  final String? organizationCity;
+  final String? publicRequisitesUrl;
+  final String address;
+  final String apartment;
+  final String accountNumber;
+  final bool alreadyRegistered;
+  final bool hasPendingRequest;
+  final bool canRegister;
+  final String status; // available | already_registered | pending_approval
+  final String? message;
+
+  const ResidentInviteInfo({
+    this.valid = true,
+    required this.organizationName,
+    this.organizationCity,
+    this.publicRequisitesUrl,
+    required this.address,
+    required this.apartment,
+    required this.accountNumber,
+    required this.alreadyRegistered,
+    required this.hasPendingRequest,
+    required this.canRegister,
+    required this.status,
+    this.message,
+  });
+
+  factory ResidentInviteInfo.fromJson(Map<String, dynamic> j) =>
+      ResidentInviteInfo(
+        valid: j['valid'] != false,
+        organizationName: (j['organization_name'] ?? '').toString().trim(),
+        organizationCity: j['organization_city']?.toString().trim(),
+        publicRequisitesUrl: j['public_requisites_url']?.toString().trim(),
+        address: (j['address'] ?? '').toString().trim(),
+        apartment: (j['apartment'] ?? '').toString().trim(),
+        accountNumber: (j['account_number'] ?? '').toString().trim(),
+        alreadyRegistered: j['already_registered'] == true,
+        hasPendingRequest: j['has_pending_request'] == true,
+        canRegister: j['can_register'] == true,
+        status: (j['status'] ?? 'available').toString().trim(),
+        message: j['message']?.toString().trim(),
+      );
 }
 
 /// Ответ от POST /residents/login

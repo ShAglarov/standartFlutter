@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'secure_storage_service.dart';
+import 'server_manager.dart';
 import '../utils/constants.dart';
 
 /// Сервис проактивного обновления токена.
@@ -14,10 +15,14 @@ import '../utils/constants.dart';
 /// - Проверяет JWT exp claim и обновляет если до истечения меньше 10 минут.
 class TokenRefreshService with WidgetsBindingObserver {
   final SecureStorageService _storage;
+  final String Function() _baseUrlGetter;
   Timer? _refreshTimer;
   bool _isRefreshing = false;
 
-  TokenRefreshService(this._storage);
+  TokenRefreshService(
+    this._storage, {
+    String Function()? baseUrlGetter,
+  }) : _baseUrlGetter = baseUrlGetter ?? (() => AppConstants.baseUrl);
 
   /// Запустить проактивное обновление
   void start() {
@@ -120,7 +125,7 @@ class TokenRefreshService with WidgetsBindingObserver {
       }
 
       final dio = Dio(BaseOptions(
-        baseUrl: AppConstants.baseUrl,
+        baseUrl: _baseUrlGetter(),
         connectTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(seconds: 15),
       ));
@@ -154,7 +159,11 @@ class TokenRefreshService with WidgetsBindingObserver {
 /// Provider для TokenRefreshService
 final tokenRefreshServiceProvider = Provider<TokenRefreshService>((ref) {
   final storage = ref.watch(secureStorageServiceProvider);
-  final service = TokenRefreshService(storage);
+  final serverManager = ref.watch(serverManagerProvider);
+  final service = TokenRefreshService(
+    storage,
+    baseUrlGetter: () => serverManager.state.currentBaseUrl,
+  );
   ref.onDispose(() => service.stop());
   return service;
 });
