@@ -1,8 +1,8 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
-import 'package:dio_cache_interceptor_hive_store/dio_cache_interceptor_hive_store.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:http_cache_hive_store/http_cache_hive_store.dart';
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_map_cache/flutter_map_cache.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:path_provider/path_provider.dart';
@@ -17,6 +17,18 @@ import 'package:path_provider/path_provider.dart';
 class CachedTileProviderManager {
   CachedTileProviderManager._();
   static final instance = CachedTileProviderManager._();
+
+  /// HTTP-коды ошибок тайл-сервера, при которых отдаём кэшированный тайл
+  /// (замена удалённого `hitCacheOnErrorExcept: [401, 403]` в dio_cache_interceptor 4.x).
+  static const List<int> _hitCacheOnErrorCodes = [
+    404,
+    408,
+    429,
+    500,
+    502,
+    503,
+    504,
+  ];
 
   CacheStore? _store;
   bool _initialized = false;
@@ -45,12 +57,13 @@ class CachedTileProviderManager {
       _cachedProvider = CachedTileProvider(
         store: _store!,
         maxStale: const Duration(days: 365),
-        hitCacheOnErrorExcept: [401, 403],
+        hitCacheOnErrorCodes: _hitCacheOnErrorCodes,
+        hitCacheOnNetworkFailure: true,
       );
       _initialized = true;
     } catch (e) {
       // Hive box corrupted at init — удаляем и пересоздаём
-      print('⚠️ [TileCache] Hive init failed, clearing corrupted cache: $e');
+      debugPrint('⚠️ [TileCache] Hive init failed, clearing corrupted cache: $e');
       await _clearAndReinit();
     }
   }
@@ -58,6 +71,8 @@ class CachedTileProviderManager {
   /// Удаляет повреждённый кэш и пересоздаёт.
   Future<void> _clearAndReinit() async {
     try {
+      await _store?.close();
+      _store = null;
       final cacheDir = Directory(_cachePath!);
       if (await cacheDir.exists()) {
         await cacheDir.delete(recursive: true);
@@ -69,12 +84,13 @@ class CachedTileProviderManager {
       _cachedProvider = CachedTileProvider(
         store: _store!,
         maxStale: const Duration(days: 365),
-        hitCacheOnErrorExcept: [401, 403],
+        hitCacheOnErrorCodes: _hitCacheOnErrorCodes,
+        hitCacheOnNetworkFailure: true,
       );
       _initialized = true;
-      print('✅ [TileCache] Cache recreated successfully');
+      debugPrint('✅ [TileCache] Cache recreated successfully');
     } catch (e) {
-      print('❌ [TileCache] Failed to recreate cache: $e');
+      debugPrint('❌ [TileCache] Failed to recreate cache: $e');
       // Fallback — используем NetworkTileProvider без кэша
       _initialized = false;
     }
@@ -105,7 +121,7 @@ class CachedTileProviderManager {
     } catch (e) {
       // HiveError при чтении — кэш повреждён
       if (e.toString().contains('HiveError') || e.toString().contains('corrupted')) {
-        print('⚠️ [TileCache] Corrupted cache detected, clearing...');
+        debugPrint('⚠️ [TileCache] Corrupted cache detected, clearing...');
         _clearAndReinit(); // fire-and-forget
       }
       // Молча игнорируем остальные ошибки предзагрузки

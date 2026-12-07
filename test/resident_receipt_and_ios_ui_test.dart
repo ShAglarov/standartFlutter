@@ -492,5 +492,160 @@ void main() {
       expect(printedCount, 1);
       expect(find.text('Сектор 3 из 4'), findsOneWidget);
     });
+
+    testWidgets(
+      'мультиуслуговый чек Ч-423087 показывает все оплаченные услуги, генерирует PDF 58 мм и А4, а в режиме 1 операции выводит баннер-подсказку',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final fullMonthJson = <String, dynamic>{
+          'doc_id': 423087,
+          'receipt_scope': 'document',
+          'receipt_number': 'Ч-423087',
+          'payment_date': '2026-12-07',
+          'period_date': '2026-12-01',
+          'period_label': 'Декабрь 2026',
+          'account_number': '236128B1300',
+          'fio': 'Раджабова Э.М.',
+          'address': 'ул. Ирчи Казака, д. 128В, кв. 130',
+          'services': [
+            {
+              'key': 'maintenance',
+              'label': 'Техобслуживание',
+              'debt_start': 4188.42,
+              'charged': 4188.49,
+              'recalc': 0.0,
+              'paid': 8376.91,
+              'debt_end': 0.0,
+            },
+            {
+              'key': 'odn_electricity',
+              'label': 'ОДН Электричество',
+              'debt_start': 230.2,
+              'charged': 230.2,
+              'recalc': 0.0,
+              'paid': 460.4,
+              'debt_end': 0.0,
+            },
+          ],
+          'total_debt_start': 4418.62,
+          'total_charged': 4418.69,
+          'total_paid': 8837.31,
+          'document_total_paid': 8837.31,
+          'total_debt': 0.0,
+          'overpayment': 0.0,
+          'org': {'name': 'ТСН Звезда Востока'},
+        };
+
+        final fullModel = ReceiptDataModel.fromJson(fullMonthJson);
+        expect(fullModel.documentTotalPaid, 8837.31);
+        expect(fullModel.visibleServices.map((s) => s.label).toList(), [
+          'Техобслуживание',
+          'ОДН Электричество',
+        ]);
+
+        // Проверяем генерацию PDF для Термо 58 мм и Полный A4
+        final thermal58Pdf = await ReceiptPdfGenerator.generate(
+          data: fullModel,
+          layout: ReceiptPrintLayout.thermal58,
+          style: ReceiptDisplayStyle.detailed,
+        );
+        expect(thermal58Pdf.length, greaterThan(500));
+        expect(ascii.decode(thermal58Pdf.take(5).toList()), '%PDF-');
+
+        final a4Pdf = await ReceiptPdfGenerator.generate(
+          data: fullModel,
+          layout: ReceiptPrintLayout.a4Full,
+          style: ReceiptDisplayStyle.detailed,
+        );
+        expect(a4Pdf.length, greaterThan(500));
+        expect(ascii.decode(a4Pdf.take(5).toList()), '%PDF-');
+
+        // Проверяем рендер полного чека в диалоге жильца
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () => ReceiptView.show(
+                        ctx,
+                        receiptData: fullMonthJson,
+                      ),
+                      child: const Text('Открыть полный чек'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Открыть полный чек'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Техобслуживание'), findsWidgets);
+        expect(find.textContaining('ОДН Электричество'), findsWidgets);
+        expect(find.textContaining('8 837,31 ₽'), findsWidgets);
+        expect(find.byKey(const Key('receipt_partial_operation_banner')), findsNothing);
+
+        Navigator.of(
+          tester.element(find.byKey(const Key('resident_receipt_dialog'))),
+        ).pop();
+        await tester.pumpAndSettle();
+
+        // Проверяем баннер-подсказку при receipt_scope == 'operation' с document_total_paid > total_paid
+        final singleOpJson = <String, dynamic>{
+          ...fullMonthJson,
+          'receipt_scope': 'operation',
+          'receipt_number': 'Ч-423087-600009',
+          'services': [
+            {
+              'key': 'odn_electricity',
+              'label': 'ОДН Электричество',
+              'debt_start': 230.2,
+              'charged': 230.2,
+              'recalc': 0.0,
+              'paid': 460.4,
+              'debt_end': 0.0,
+            },
+          ],
+          'total_debt_start': 230.2,
+          'total_charged': 230.2,
+          'total_paid': 460.4,
+          'document_total_paid': 8837.31,
+        };
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () => ReceiptView.show(
+                        ctx,
+                        receiptData: singleOpJson,
+                      ),
+                      child: const Text('Открыть чек 1 операции'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Открыть чек 1 операции'));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('receipt_partial_operation_banner')), findsOneWidget);
+        expect(find.textContaining('460,40 ₽'), findsWidgets);
+        expect(find.textContaining('8 837,31 ₽'), findsWidgets);
+      },
+    );
   });
 }

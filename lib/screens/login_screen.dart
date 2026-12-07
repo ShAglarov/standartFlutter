@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/auth_providers.dart';
 import '../services/secure_storage_service.dart';
 import '../utils/app_theme.dart';
+import '../utils/login_input_formatter.dart';
 import '../utils/qr_invite_link.dart';
 import '../utils/web_safe_password_controller.dart';
+import '../widgets/email_domain_chips.dart';
 import '../widgets/ios_ui.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -23,6 +25,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   final _passwordController = WebSafePasswordController();
   final _usernameFocus = FocusNode();
   final _passwordFocus = FocusNode();
+  final Object _usernameTapRegionGroup = Object();
   bool _rememberMe = true;
 
   late final AnimationController _pulseController;
@@ -54,7 +57,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     setState(() {
       _rememberMe = remember;
       if (remember && savedUser != null && savedUser.isNotEmpty) {
-        _usernameController.text = savedUser;
+        _usernameController.text = formatLoginInitialValue(savedUser);
       }
       if (remember && savedPass != null && savedPass.isNotEmpty) {
         _passwordController.text = savedPass;
@@ -126,8 +129,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
   Future<void> _handleLogin() async {
     if (_formKey.currentState!.validate()) {
+      final normalizedLogin = normalizeLoginForSubmit(_usernameController.text);
       await ref.read(authProvider.notifier).login(
-            _usernameController.text.trim(),
+            normalizedLogin,
             _passwordController.text,
             rememberMe: _rememberMe,
           );
@@ -246,50 +250,79 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     final credentialsCard = IosGlassCard(
       child: Column(
         children: [
-          TextFormField(
-            key: const Key('login_username_field'),
-            controller: _usernameController,
-            focusNode: _usernameFocus,
-            style: TextStyle(
-              color: cs.onSurface,
-              fontSize: 16,
-            ),
-            scrollPadding: const EdgeInsets.only(bottom: 120),
-            autocorrect: false,
-            keyboardType: TextInputType.text,
-            autofillHints: kIsWeb
-                ? null
-                : const [
-                    AutofillHints.username,
-                    AutofillHints.email,
-                  ],
-            textInputAction:
-                kIsWeb ? TextInputAction.done : TextInputAction.next,
-            onEditingComplete:
-                kIsWeb ? () => _usernameFocus.unfocus() : null,
+          TapRegion(
+            groupId: _usernameTapRegionGroup,
             onTapOutside: kIsWeb ? (_) => _usernameFocus.unfocus() : null,
-            decoration: InputDecoration(
-              filled: false,
-              labelText: 'Email или телефон',
-              hintText: 'ivanov@mail.ru или +7 (988) 453-35-56',
-              prefixIcon: Icon(
-                Icons.person_outline_rounded,
-                color: cs.onSurface.withAlpha(140),
-                size: 20,
-              ),
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              errorBorder: InputBorder.none,
-              focusedErrorBorder: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 14,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  key: const Key('login_username_field'),
+                  controller: _usernameController,
+                  focusNode: _usernameFocus,
+                  groupId: _usernameTapRegionGroup,
+                  style: TextStyle(
+                    color: cs.onSurface,
+                    fontSize: 16,
+                  ),
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  autocorrect: false,
+                  textCapitalization: TextCapitalization.none,
+                  keyboardType: TextInputType.emailAddress,
+                  inputFormatters: const [SmartLoginInputFormatter()],
+                  autofillHints: kIsWeb
+                      ? null
+                      : const [
+                          AutofillHints.username,
+                          AutofillHints.email,
+                          AutofillHints.telephoneNumber,
+                        ],
+                  textInputAction:
+                      kIsWeb ? TextInputAction.done : TextInputAction.next,
+                  onEditingComplete:
+                      kIsWeb ? () => _usernameFocus.unfocus() : null,
+                  decoration: InputDecoration(
+                    filled: false,
+                    labelText: 'Email или телефон',
+                    hintText: 'ivanov@mail.ru или +7 (988) 453-35-56',
+                    prefixIcon: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _usernameController,
+                      builder: (_, value, _) {
+                        final kind = detectLoginInputKind(value.text);
+                        final IconData icon;
+                        final Color color;
+                        if (kind == LoginInputKind.phone) {
+                          icon = Icons.phone_outlined;
+                          color = accent;
+                        } else if (value.text.contains('@')) {
+                          icon = Icons.email_outlined;
+                          color = accent;
+                        } else {
+                          icon = Icons.person_outline_rounded;
+                          color = cs.onSurface.withAlpha(140);
+                        }
+                        return Icon(icon, color: color, size: 20);
+                      },
+                    ),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    errorBorder: InputBorder.none,
+                    focusedErrorBorder: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 14,
+                    ),
+                  ),
+                  validator: validateLoginIdentifier,
+                ),
+                EmailDomainChips(
+                  controller: _usernameController,
+                  allowPhoneMode: true,
+                  containerKey: const Key('login_email_domain_chips'),
+                ),
+              ],
             ),
-            validator: (v) => v == null || v.trim().isEmpty
-                ? 'Введите email или номер телефона'
-                : null,
           ),
           Divider(
             height: 1,

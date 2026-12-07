@@ -633,6 +633,7 @@ class _ResidentReceiptDialogState
                               ),
                             ],
                             const SizedBox(height: 8),
+                            _buildPartialOperationHint(context, d),
                             _buildMobileReadableReceiptSheet(context, d),
                             const SizedBox(height: 10),
                             InkWell(
@@ -1519,6 +1520,45 @@ class _ResidentReceiptDialogState
     );
   }
 
+  /// Подсказка в режиме отдельной операции, если за этот же месяц оплачены
+  /// и другие услуги (полный паритет с `CashierReceiptDialog`).
+  Widget _buildPartialOperationHint(BuildContext context, ReceiptDataModel d) {
+    if (d.receiptScope != 'operation') return const SizedBox.shrink();
+    final docPaid = d.documentTotalPaid ?? 0.0;
+    if (docPaid - d.totalPaid < 0.01) return const SizedBox.shrink();
+    final orange = AppTheme.orange(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        key: const Key('receipt_partial_operation_banner'),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: orange.withAlpha(24),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: orange.withAlpha(110)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.info_outline_rounded, size: 16, color: orange),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Показана 1 оплата (${formatRub(d.totalPaid)}). '
+                'Всего за месяц оплачено ${formatRub(docPaid)} (есть другие оплаченные услуги).',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildControlsColumn(BuildContext context) {
     final d = _data;
     final accent = AppTheme.accent(context);
@@ -1528,6 +1568,7 @@ class _ResidentReceiptDialogState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _buildPartialOperationHint(context, d),
         // ── Блок оплаченных месяцев, переплаты и итогового сальдо ──
         Container(
           key: const Key('receipt_breakdown_card'),

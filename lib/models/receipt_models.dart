@@ -660,6 +660,7 @@ class ReceiptDataModel {
   final List<ReceiptServiceLine> services;
   final double totalDebtStart;
   final double totalPaid;
+  final double? documentTotalPaid;
   final double totalCharged;
   final double totalRecalc;
   final double totalDebt;
@@ -700,6 +701,7 @@ class ReceiptDataModel {
     required this.services,
     this.totalDebtStart = 0.0,
     required this.totalPaid,
+    this.documentTotalPaid,
     required this.totalCharged,
     this.totalRecalc = 0.0,
     required this.totalDebt,
@@ -851,6 +853,9 @@ class ReceiptDataModel {
       services: services,
       totalDebtStart: totalDebtStart,
       totalPaid: totalPaid,
+      documentTotalPaid: j['document_total_paid'] != null
+          ? _toDouble(j['document_total_paid'])
+          : null,
       totalCharged: totalCharged,
       totalRecalc: totalRecalc,
       totalDebt: totalDebt,
@@ -956,6 +961,7 @@ class ReceiptDataModel {
       services: services,
       totalDebtStart: totalDebtStart,
       totalPaid: totalPaid,
+      documentTotalPaid: documentTotalPaid,
       totalCharged: totalCharged,
       totalRecalc: totalRecalc,
       totalDebt: totalDebt,

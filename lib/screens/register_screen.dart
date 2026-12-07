@@ -12,6 +12,7 @@ import '../utils/qr_invite_link.dart';
 import '../utils/russian_email_validator.dart';
 import '../utils/russian_phone_formatter.dart';
 import '../utils/web_safe_password_controller.dart';
+import '../widgets/email_domain_chips.dart';
 import '../widgets/ios_ui.dart';
 
 /// Экран закрытой регистрации жильца строго по персональному QR-коду с чека/квитанции
@@ -48,6 +49,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _fullNameFocus = FocusNode();
   final _phoneFocus = FocusNode();
   final _emailFocus = FocusNode();
+  final Object _emailTapRegionGroup = Object();
   final _passwordFocus = FocusNode();
   final _confirmFocus = FocusNode();
 
@@ -1046,35 +1048,51 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   validator: validateRussianPhone,
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  key: const Key('register_email_field'),
-                  controller: _emailCtrl,
-                  focusNode: _emailFocus,
-                  enabled: !_submitting,
-                  style: inputStyle,
-                  scrollPadding: const EdgeInsets.only(bottom: 120),
-                  autocorrect: false,
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction:
-                      kIsWeb ? TextInputAction.done : TextInputAction.next,
-                  onEditingComplete:
-                      kIsWeb ? () => _emailFocus.unfocus() : null,
+                TapRegion(
+                  groupId: _emailTapRegionGroup,
                   onTapOutside: kIsWeb ? (_) => _emailFocus.unfocus() : null,
-                  autofillHints: kIsWeb
-                      ? null
-                      : const [
-                          AutofillHints.email,
-                          AutofillHints.username,
-                        ],
-                  decoration: _fieldDecoration(
-                    cs,
-                    label: 'Российская почта (Email) *',
-                    hint: 'ivanov@mail.ru или yandex.ru',
-                    helperText:
-                        'Только российские сервисы: mail.ru, yandex.ru, bk.ru, rambler.ru, vk.ru, .ru / .рф',
-                    icon: Icons.email_outlined,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextFormField(
+                        key: const Key('register_email_field'),
+                        controller: _emailCtrl,
+                        focusNode: _emailFocus,
+                        groupId: _emailTapRegionGroup,
+                        enabled: !_submitting,
+                        style: inputStyle,
+                        scrollPadding: const EdgeInsets.only(bottom: 120),
+                        autocorrect: false,
+                        textCapitalization: TextCapitalization.none,
+                        keyboardType: TextInputType.emailAddress,
+                        textInputAction:
+                            kIsWeb ? TextInputAction.done : TextInputAction.next,
+                        onEditingComplete:
+                            kIsWeb ? () => _emailFocus.unfocus() : null,
+                        autofillHints: kIsWeb
+                            ? null
+                            : const [
+                                AutofillHints.email,
+                                AutofillHints.username,
+                              ],
+                        decoration: _fieldDecoration(
+                          cs,
+                          label: 'Российская почта (Email) *',
+                          hint: 'ivanov@mail.ru или yandex.ru',
+                          helperText:
+                              'Только российские сервисы: mail.ru, yandex.ru, bk.ru, rambler.ru, vk.ru, .ru / .рф',
+                          icon: Icons.email_outlined,
+                        ),
+                        validator: RussianEmailValidator.validate,
+                      ),
+                      EmailDomainChips(
+                        controller: _emailCtrl,
+                        allowPhoneMode: false,
+                        padding: const EdgeInsets.only(top: 8),
+                        containerKey: const Key('register_email_domain_chips'),
+                      ),
+                    ],
                   ),
-                  validator: RussianEmailValidator.validate,
                 ),
                 // Точечная подсветка зарубежной почты без setState всей формы
                 // (не сбивает фокус и экранную клавиатуру на мобильном Web).
