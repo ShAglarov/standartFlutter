@@ -25,14 +25,12 @@ void main() async {
   // ============================================================
   // Инициализация ServerManager
   // ============================================================
-  const storage = appSecureStorage;
-
   final serverManager = ServerManagerNotifier(
-    read: (key) => storage.read(key: 'sm_$key'),
-    write: (key, value) => storage.write(key: 'sm_$key', value: value),
+    read: (key) => SecureStorageService.readRaw('sm_$key'),
+    write: (key, value) => SecureStorageService.writeRaw('sm_$key', value),
     onServerSwitch: () async {
-      await storage.delete(key: AppConstants.accessTokenKey);
-      await storage.delete(key: AppConstants.refreshTokenKey);
+      await SecureStorageService.deleteRaw(AppConstants.accessTokenKey);
+      await SecureStorageService.deleteRaw(AppConstants.refreshTokenKey);
       debugPrint('🖥️ [Main] Токены очищены при смене сервера');
     },
   );

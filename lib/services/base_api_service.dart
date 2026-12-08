@@ -84,17 +84,37 @@ class AuthInterceptor extends Interceptor {
     ErrorInterceptorHandler handler,
   ) async {
     if (err.response?.statusCode == 401) {
-      // Don't try to refresh if we didn't send a token (unauthenticated request)
-      final sentToken = err.requestOptions.headers['Authorization'];
-      if (sentToken == null) {
-        return handler.next(err);
-      }
-
+      final path = err.requestOptions.path;
       // Don't refresh for the refresh endpoint itself (avoid infinite loop)
-      if (err.requestOptions.path == AppConstants.refresh) {
+      if (path == AppConstants.refresh) {
         await _storageService.clearAuthData();
         _eventService.fire(AppEvent.logout);
         return handler.next(err);
+      }
+
+      final skipAuth = err.requestOptions.extra['skipAuth'] == true ||
+          path == AppConstants.login ||
+          path.contains('/login') ||
+          path.contains('/register') ||
+          path.startsWith('/public') ||
+          path.startsWith('/health');
+      if (skipAuth) {
+        return handler.next(err);
+      }
+
+      // Если запрос ушёл без Authorization (например, потеря access_token на диске),
+      // пробуем тихий refresh / silent re-login по сохранённым учётным данным.
+      final sentToken = err.requestOptions.headers['Authorization'];
+      if (sentToken == null) {
+        final storedRefresh = await _storageService.getRefreshToken();
+        final savedUser = await _storageService.getSavedUsername();
+        final currentAccess = await _storageService.getAccessToken();
+        if ((currentAccess == null || currentAccess.isEmpty) &&
+            (storedRefresh == null || storedRefresh.isEmpty) &&
+            (savedUser == null || savedUser.isEmpty)) {
+          _eventService.fire(AppEvent.logout);
+          return handler.next(err);
+        }
       }
 
       // Если параллельный refresh уже сохранил более свежий токен — сразу ретраим без повторного /auth/refresh
