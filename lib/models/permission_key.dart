@@ -81,6 +81,13 @@ class PermissionKey {
   static const dataExport = 'data.export';
   static const syncManage = 'sync.manage';
 
+  // ─── Приборы учёта (ИПУ / ОДПУ) ───
+  static const meterRead = 'meter.read';
+  static const meterWrite = 'meter.write';
+  static const meterReadings = 'meter.readings';
+  static const meterGisExchange = 'meter.gis_exchange';
+  static const meterSettings = 'meter.settings';
+
   // ─── Скоуп ───
   static const scopeAllObjects = 'scope.all_objects';
   static const scopeAllIncidents = 'scope.all_incidents';
@@ -102,6 +109,7 @@ class PermissionKey {
     userRead, userCreate, userUpdate, userDelete,
     userManagePermissions, userExport,
     actionLogRead, analyticsRead, dataImport, dataExport, syncManage,
+    meterRead, meterWrite, meterReadings, meterGisExchange, meterSettings,
     scopeAllObjects, scopeAllIncidents,
   ];
 }

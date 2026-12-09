@@ -28,6 +28,7 @@ class AppConstants {
   static const String residentAccount = '/residents/me/account';
   static const String residentDebt = '/residents/me/debt';
   static const String residentReceipt = '/residents/me/receipt';
+  static const String residentMeters = '/residents/me/meters';
   
   // Storage Keys
   static const String accessTokenKey = 'access_token';

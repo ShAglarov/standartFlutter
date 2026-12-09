@@ -20,6 +20,7 @@ import 'resident_account_profile_screen.dart';
 import 'resident_announcements_list_screen.dart';
 import 'resident_debt_screen.dart';
 import 'resident_incident_detail_screen.dart';
+import 'resident_meters_screen.dart';
 import 'resident_profile_screen.dart';
 
 /// Провайдер для кэширования профиля жильца
@@ -512,6 +513,27 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
                 children: [
                   _buildDebtCard(),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: IosGlassCard(
+                      key: const Key('resident_home_meters_tile'),
+                      child: IosNavTile(
+                        icon: Icons.speed_rounded,
+                        iconColor: AppTheme.orange(context),
+                        title: 'Счётчики',
+                        subtitle:
+                            'Передача показаний ИПУ, история расхода и сроки поверки',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const ResidentMetersScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: IosGlassCard(
