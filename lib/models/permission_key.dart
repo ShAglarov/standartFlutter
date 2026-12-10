@@ -88,6 +88,10 @@ class PermissionKey {
   static const meterGisExchange = 'meter.gis_exchange';
   static const meterSettings = 'meter.settings';
 
+  // ─── Тепловые сети (ГИС-трассы) ───
+  static const heatingNetworkRead = 'heating_network.read';
+  static const heatingNetworkWrite = 'heating_network.write';
+
   // ─── Скоуп ───
   static const scopeAllObjects = 'scope.all_objects';
   static const scopeAllIncidents = 'scope.all_incidents';
@@ -110,6 +114,7 @@ class PermissionKey {
     userManagePermissions, userExport,
     actionLogRead, analyticsRead, dataImport, dataExport, syncManage,
     meterRead, meterWrite, meterReadings, meterGisExchange, meterSettings,
+    heatingNetworkRead, heatingNetworkWrite,
     scopeAllObjects, scopeAllIncidents,
   ];
 }
