@@ -92,6 +92,11 @@ class PermissionKey {
   static const heatingNetworkRead = 'heating_network.read';
   static const heatingNetworkWrite = 'heating_network.write';
 
+  // ─── Оборудование котельных и запчасти ───
+  static const equipmentRead = 'equipment.read';
+  static const equipmentWrite = 'equipment.write';
+  static const equipmentDelete = 'equipment.delete';
+
   // ─── Скоуп ───
   static const scopeAllObjects = 'scope.all_objects';
   static const scopeAllIncidents = 'scope.all_incidents';
@@ -115,6 +120,7 @@ class PermissionKey {
     actionLogRead, analyticsRead, dataImport, dataExport, syncManage,
     meterRead, meterWrite, meterReadings, meterGisExchange, meterSettings,
     heatingNetworkRead, heatingNetworkWrite,
+    equipmentRead, equipmentWrite, equipmentDelete,
     scopeAllObjects, scopeAllIncidents,
   ];
 }
