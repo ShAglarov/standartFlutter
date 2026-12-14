@@ -71,6 +71,14 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # Интерфейс Web должен показывать кириллицу и без доступа к Google Fonts.
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/Roboto-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Roboto-Bold.ttf
+          weight: 700
   assets:
     # Шрифты для PDF-чека: пакет pdf не умеет кириллицу встроенными
     # шрифтами — без этих файлов в чеке вместо текста пустые квадраты.
