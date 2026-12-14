@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -145,7 +146,7 @@ class Auth extends _$Auth {
         final version = payload['version'] as int? ?? 0;
 
         ref.read(permissionStateProvider.notifier).applyDelta(changes, full, version);
-        print('🔐 [Auth] Permission delta applied (v$version, ${changes.length} changes)');
+        if (kDebugMode) debugPrint('🔐 [Auth] Permission delta applied (v$version, ${changes.length} changes)');
       });
     } catch (_) {
       // RealtimeService может быть недоступен
@@ -207,7 +208,7 @@ class Auth extends _$Auth {
       }
     } catch (e) {
       // Не блокируем авторизацию из-за ошибки кэширования
-      print('⚠️ [Auth] Failed to cache user locally: $e');
+      if (kDebugMode) debugPrint('⚠️ [Auth] Failed to cache user locally: $e');
     }
   }
 
@@ -232,7 +233,7 @@ class Auth extends _$Auth {
         lastLoginAt: cachedUser.lastLoginAt,
       );
     } catch (e) {
-      print('⚠️ [Auth] Failed to load cached user: $e');
+      if (kDebugMode) debugPrint('⚠️ [Auth] Failed to load cached user: $e');
       return null;
     }
   }

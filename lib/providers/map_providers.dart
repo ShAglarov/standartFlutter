@@ -1,7 +1,6 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
 import '../models/boiler_house_models.dart';
 import '../models/location_models.dart';
 import '../models/incident_models.dart';
@@ -208,7 +207,7 @@ class MapData extends _$MapData {
 
   Future<void> _fetchInitialData() async {
     if (_isFetching) {
-      print('⏭️ [MapData] _fetchInitialData already in progress, skipping');
+      if (kDebugMode) debugPrint('⏭️ [MapData] _fetchInitialData already in progress, skipping');
       return;
     }
     if (_disposed) return;
@@ -216,7 +215,7 @@ class MapData extends _$MapData {
     // Staff-only API — жильцам не доступны
     final storage = ref.read(secureStorageServiceProvider);
     if (await storage.isResidentToken()) {
-      print('ℹ️ [MapData] Resident token — skipping staff-only API fetch');
+      if (kDebugMode) debugPrint('ℹ️ [MapData] Resident token — skipping staff-only API fetch');
       return;
     }
     
@@ -236,14 +235,14 @@ class MapData extends _$MapData {
         incService.getAllIncidents(),
       ]);
       _fetchRetryCount = 0; // Reset on success
-      print('✅ [MapData] Initial data fetch complete');
+      if (kDebugMode) debugPrint('✅ [MapData] Initial data fetch complete');
     } catch (e) {
       if (_disposed) return; // Provider уничтожен (logout) — не ретраим
-      print('⚠️ [MapData] Initial data fetch failed: $e');
+      if (kDebugMode) debugPrint('⚠️ [MapData] Initial data fetch failed: $e');
       _fetchRetryCount++;
       if (_fetchRetryCount <= _maxFetchRetries) {
         final delay = Duration(seconds: _fetchRetryCount * 5);
-        print('🔄 [MapData] Retry $_fetchRetryCount/$_maxFetchRetries in ${delay.inSeconds}s');
+        if (kDebugMode) debugPrint('🔄 [MapData] Retry $_fetchRetryCount/$_maxFetchRetries in ${delay.inSeconds}s');
         _retryTimer?.cancel();
         _retryTimer = Timer(delay, () {
           _isFetching = false;
@@ -251,7 +250,7 @@ class MapData extends _$MapData {
         });
         return; // Don't reset _isFetching yet
       } else {
-        print('❌ [MapData] Max retries reached, giving up');
+        if (kDebugMode) debugPrint('❌ [MapData] Max retries reached, giving up');
       }
     } finally {
       if (_fetchRetryCount == 0 || _fetchRetryCount > _maxFetchRetries) {

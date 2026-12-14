@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:dio/dio.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../services/realtime_service.dart';
@@ -95,7 +96,7 @@ class Auth extends _$Auth {
     }
 
     if (tokenExpired) {
-      print('⚠️ [Auth] Access token missing/expired — trying refresh...');
+      if (kDebugMode) debugPrint('⚠️ [Auth] Access token missing/expired — trying refresh...');
       final serverState =
           ref.read(serverStateProvider).value ?? ref.read(serverManagerProvider).state;
       final activeBaseUrl = serverState.currentBaseUrl;
@@ -151,7 +152,7 @@ class Auth extends _$Auth {
           try {
             final authService = ref.read(residentAuthServiceProvider);
             await authService.login(savedUser, savedPass);
-            print('✅ [Auth] Silent auto-login succeeded at startup');
+            if (kDebugMode) debugPrint('✅ [Auth] Silent auto-login succeeded at startup');
             state = state.copyWith(status: AuthStatus.authenticated, isLoading: false);
             return;
           } on DioException catch (e) {
@@ -167,7 +168,7 @@ class Auth extends _$Auth {
       }
 
       // Refresh и автовход не помогли — очищаем токены и переходим на экран входа
-      print('❌ [Auth] Token expired and refresh failed — forcing login');
+      if (kDebugMode) debugPrint('❌ [Auth] Token expired and refresh failed — forcing login');
       await storage.clearAuthData();
       state = state.copyWith(status: AuthStatus.unauthenticated, isLoading: false);
       return;
@@ -200,7 +201,7 @@ class Auth extends _$Auth {
         clearError: true,
       );
     } catch (e) {
-      print('🔥 [AuthProvider] Caught error: $e, type: ${e.runtimeType}');
+      if (kDebugMode) debugPrint('🔥 [AuthProvider] Caught error: $e, type: ${e.runtimeType}');
       String errorMessage = 'Произошла непредвиденная ошибка: $e';
       
       if (e is DioException) {

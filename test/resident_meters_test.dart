@@ -204,6 +204,59 @@ void main() {
   });
 
   group('ResidentMetersScreen & ResidentMeterSubmitSheet widgets', () {
+    testWidgets('Повторное показание использует прошлый период по всем тарифам', (tester) async {
+      final item = _sampleOverviewJson()['items'][1];
+      final res = item['resources'].first;
+      final now = DateTime.now();
+      final month = DateTime(now.year, now.month);
+      final period = month.toIso8601String().substring(0, 10);
+      res['latest_value']['period'] = period;
+      res['previous_for_period'] = period;
+      res['previous_value'] = {
+        'meter_resource_id': 120,
+        'reading_date': '2026-09-15',
+        'value_t1': '450',
+        'value_t2': '175',
+      };
+      final meter = ResidentMeterItem.fromJson(item);
+      final next = DateTime(now.year, now.month + 1);
+      expect(meter.primaryResource!.previousReading(next).t1, '500');
+      await tester.pumpWidget(ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: ResidentMeterSubmitSheet(meter: meter, windowMessage: ''),
+          ),
+        ),
+      ));
+      await tester.enterText(find.byKey(const Key('resident_submit_t1_field')), '490');
+      await tester.enterText(find.byKey(const Key('resident_submit_t2_field')), '195');
+      await tester.pump();
+      expect(find.textContaining('Расход за период: 60 кВт·ч'), findsOneWidget);
+      expect(find.textContaining('450 · Т2 175'), findsOneWidget);
+    });
+
+    test('Старый ответ использует историю текущего ресурса, затем базу', () {
+      final item = _sampleOverviewJson()['items'][0];
+      final raw = item['resources'].first;
+      raw['base_value_t1'] = '50';
+      raw['base_reading_date'] = '2026-08-15';
+      raw['unit_code'] = '112';
+      raw.remove('effective_unit_label');
+      final meter = ResidentMeterItem.fromJson(item);
+      final resource = meter.primaryResource!;
+      expect(resource.shortUnit, 'л');
+      final month = DateTime(2026, 10);
+      expect(resource.previousReading(month).t1, '50');
+      final history = [
+        ResidentMeterValue.fromJson({
+          'meter_resource_id': 110,
+          'period': '2026-09-01',
+          'value_t1': '100',
+        }),
+      ];
+      expect(resource.previousReading(month, history: history).t1, '100');
+    });
+
     testWidgets('displays window banner, verification badges, history toggle and blocks disabled meter', (tester) async {
       final adapter = _MockAdapter();
       adapter.handlers['GET /residents/me/meters'] = (_) => _sampleOverviewJson();

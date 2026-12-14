@@ -191,7 +191,6 @@ class AffectedHouses extends Table {
   Set<Column> get primaryKey => {incidentId, savedLocationId};
 
   // ADDED: Index for faster joins and deletion per incident
-  @override
   List<Index> get indexes => [Index('affected_houses_incident_id', 'CREATE INDEX affected_houses_incident_id ON affected_houses (incident_id)')];
 }
 
@@ -235,7 +234,6 @@ class IncidentPhotos extends Table {
   Set<Column> get primaryKey => {backendId};
 
   // ADDED: Index for faster joins and deletion per incident
-  @override
   List<Index> get indexes => [Index('incident_photos_incident_id', 'CREATE INDEX incident_photos_incident_id ON incident_photos (incident_id)')];
 }
 

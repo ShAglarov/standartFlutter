@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,7 +51,7 @@ class TokenRefreshService with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       // Приложение вернулось из фона — проверяем токен
-      print('🔄 [TokenRefresh] App resumed — checking token freshness');
+      if (kDebugMode) debugPrint('🔄 [TokenRefresh] App resumed — checking token freshness');
       _silentRefreshIfNeeded();
     }
   }
@@ -66,7 +67,7 @@ class TokenRefreshService with WidgetsBindingObserver {
       final expiresAt = _getTokenExpiration(accessToken);
       if (expiresAt == null) {
         // Не удалось прочитать exp — обновим на всякий случай
-        print('⚠️ [TokenRefresh] Cannot read exp claim — refreshing proactively');
+        if (kDebugMode) debugPrint('⚠️ [TokenRefresh] Cannot read exp claim — refreshing proactively');
         await _doRefresh();
         return;
       }
@@ -75,13 +76,13 @@ class TokenRefreshService with WidgetsBindingObserver {
       final timeLeft = expiresAt.difference(now);
 
       if (timeLeft.inMinutes < 10) {
-        print('🔄 [TokenRefresh] Token expires in ${timeLeft.inMinutes}m — refreshing proactively');
+        if (kDebugMode) debugPrint('🔄 [TokenRefresh] Token expires in ${timeLeft.inMinutes}m — refreshing proactively');
         await _doRefresh();
       } else {
-        print('✅ [TokenRefresh] Token is fresh — expires in ${timeLeft.inMinutes}m');
+        if (kDebugMode) debugPrint('✅ [TokenRefresh] Token is fresh — expires in ${timeLeft.inMinutes}m');
       }
     } catch (e) {
-      print('⚠️ [TokenRefresh] Check failed: $e');
+      if (kDebugMode) debugPrint('⚠️ [TokenRefresh] Check failed: $e');
     }
   }
 
@@ -120,7 +121,7 @@ class TokenRefreshService with WidgetsBindingObserver {
     try {
       final refreshToken = await _storage.getRefreshToken();
       if (refreshToken == null || refreshToken.isEmpty) {
-        print('⚠️ [TokenRefresh] No refresh token available');
+        if (kDebugMode) debugPrint('⚠️ [TokenRefresh] No refresh token available');
         return;
       }
 
@@ -146,10 +147,10 @@ class TokenRefreshService with WidgetsBindingObserver {
           await _storage.saveRefreshToken(newRefreshToken);
         }
 
-        print('✅ [TokenRefresh] Token refreshed proactively');
+        if (kDebugMode) debugPrint('✅ [TokenRefresh] Token refreshed proactively');
       }
     } catch (e) {
-      print('❌ [TokenRefresh] Proactive refresh failed: $e');
+      if (kDebugMode) debugPrint('❌ [TokenRefresh] Proactive refresh failed: $e');
     } finally {
       _isRefreshing = false;
     }

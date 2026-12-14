@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as dev;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../repositories/sync_repository.dart';
 import '../models/incident_models.dart';
@@ -157,9 +158,9 @@ class DataSyncService {
     // НЕ дедуплицируем photo-related entities: они редкие и критически важны для sync.
     // Без этого исключения фото, добавленное на одном устройстве, может не появиться
     // на другом, если entity_data инцидента (включая photos[]) хешируется одинаково.
-    final _photoEntityTypes = const {'incident_photo', 'saved_location_photo', 'boiler_house_photo'};
-    if (actionType == 'update' && entityData != null && !_photoEntityTypes.contains(entityType)) {
-      final cacheKey = '${entityType}_${entityIdRaw}';
+    final photoEntityTypes = const {'incident_photo', 'saved_location_photo', 'boiler_house_photo'};
+    if (actionType == 'update' && entityData != null && !photoEntityTypes.contains(entityType)) {
+      final cacheKey = '${entityType}_$entityIdRaw';
       final dataHash = jsonEncode(entityData);
       final now = DateTime.now();
       
@@ -179,7 +180,7 @@ class DataSyncService {
     }
 
     try {
-      print('💾 [DataSyncService] Начинаю запись в БД для: $actionType $entityType (id: $entityIdRaw)');
+      if (kDebugMode) debugPrint('💾 [DataSyncService] Начинаю запись в БД для: $actionType $entityType (id: $entityIdRaw)');
       switch (entityType) {
         case 'incident':
           await _handleIncident(actionType, entityIdRaw, entityData);
@@ -305,16 +306,16 @@ class DataSyncService {
         cleanData.remove('photos');
         
         final incident = IncidentResponse.fromJson(cleanData);
-        print('✅ [DataSync] Incident parsed OK: id=${incident.id}, status=${incident.status?.name}');
+        if (kDebugMode) debugPrint('✅ [DataSync] Incident parsed OK: id=${incident.id}, status=${incident.status?.name}');
         await _syncRepo.upsertIncidents([incident]);
-        print('✅ [DataSync] Incident upserted to DB: id=${incident.id}');
+        if (kDebugMode) debugPrint('✅ [DataSync] Incident upserted to DB: id=${incident.id}');
         // КРИТИЧНО: Принудительный UI refresh после upsert инцидента.
         // Без этого вызова Drift stream может не переэмитить данные из таблицы
         // affectedHouses, и locationIdsWithIncidents в MapData не обновится —
         // дом не окрасится красным до перезапуска приложения.
         _fireRefreshIfNotBatch();
       } catch (e) {
-        print('❌ [DataSync] Failed to parse/upsert incident entity_data: $e');
+        if (kDebugMode) debugPrint('❌ [DataSync] Failed to parse/upsert incident entity_data: $e');
         dev.log('[DataSync] Failed to parse incident entity_data: $e', name: 'SYNC');
       }
     }
@@ -469,10 +470,10 @@ class DataSyncService {
   /// In batch mode, exitBatchMode() fires it once at the end.
   void _fireRefreshIfNotBatch() {
     if (_batchMode) {
-      print('⏸️ [DataSync] _fireRefreshIfNotBatch SKIPPED (batchMode=true)');
+      if (kDebugMode) debugPrint('⏸️ [DataSync] _fireRefreshIfNotBatch SKIPPED (batchMode=true)');
       return;
     }
-    print('🔔 [DataSync] _fireRefreshIfNotBatch FIRED → globalRefreshEvent');
+    if (kDebugMode) debugPrint('🔔 [DataSync] _fireRefreshIfNotBatch FIRED → globalRefreshEvent');
     _ref.read(globalRefreshEventControllerProvider).add(null);
   }
 

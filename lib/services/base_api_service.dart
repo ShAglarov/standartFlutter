@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'secure_storage_service.dart';
@@ -162,12 +163,12 @@ class AuthInterceptor extends Interceptor {
                 path.startsWith('/auth/') ||
                 path.startsWith('/residents/');
             if (isCriticalPath) {
-              print('❌ [AuthInterceptor] Retry after refresh still 401 on critical path ($path) — forcing logout');
+              if (kDebugMode) debugPrint('❌ [AuthInterceptor] Retry after refresh still 401 on critical path ($path) — forcing logout');
               await _storageService.clearAuthData();
               _eventService.fire(AppEvent.logout);
               return handler.next(retryError);
             }
-            print('⚠️ [AuthInterceptor] Retry after refresh still 401 on non-critical path ($path) — skipping logout');
+            if (kDebugMode) debugPrint('⚠️ [AuthInterceptor] Retry after refresh still 401 on non-critical path ($path) — skipping logout');
             return handler.next(retryError);
           }
           if (retryError is DioException) {
@@ -203,7 +204,7 @@ class AuthInterceptor extends Interceptor {
     // Если до истечения < 5 минут — обновляем в фоне
     if (timeLeft.inMinutes < 5) {
       _proactiveRefreshInProgress = true;
-      print('🔄 [AuthInterceptor] Token expires in ${timeLeft.inMinutes}m ${timeLeft.inSeconds % 60}s — proactive refresh');
+      if (kDebugMode) debugPrint('🔄 [AuthInterceptor] Token expires in ${timeLeft.inMinutes}m ${timeLeft.inSeconds % 60}s — proactive refresh');
       _tryRefreshToken().then((_) {
         _proactiveRefreshInProgress = false;
       });
@@ -264,14 +265,14 @@ class AuthInterceptor extends Interceptor {
             if (newRefreshToken != null) {
               await _storageService.saveRefreshToken(newRefreshToken);
             }
-            print('🔄 [AuthInterceptor] Token refreshed successfully');
+            if (kDebugMode) debugPrint('🔄 [AuthInterceptor] Token refreshed successfully');
             _refreshCompleter!.complete(_RefreshResult.refreshed);
             return _RefreshResult.refreshed;
           }
         } on DioException catch (e) {
           final status = e.response?.statusCode;
           if (status == null || status >= 500) {
-            print('⚠️ [AuthInterceptor] Refresh transient error: $e');
+            if (kDebugMode) debugPrint('⚠️ [AuthInterceptor] Refresh transient error: $e');
             _refreshCompleter!.complete(_RefreshResult.networkError);
             return _RefreshResult.networkError;
           }
@@ -303,7 +304,7 @@ class AuthInterceptor extends Interceptor {
               if (newRefresh != null) {
                 await _storageService.saveRefreshToken(newRefresh);
               }
-              print('🔄 [AuthInterceptor] Silent re-login succeeded');
+              if (kDebugMode) debugPrint('🔄 [AuthInterceptor] Silent re-login succeeded');
               _refreshCompleter!.complete(_RefreshResult.refreshed);
               return _RefreshResult.refreshed;
             }
@@ -320,7 +321,7 @@ class AuthInterceptor extends Interceptor {
       _refreshCompleter!.complete(_RefreshResult.authFailed);
       return _RefreshResult.authFailed;
     } catch (e) {
-      print('❌ [AuthInterceptor] Token refresh failed: $e');
+      if (kDebugMode) debugPrint('❌ [AuthInterceptor] Token refresh failed: $e');
       _refreshCompleter!.complete(_RefreshResult.networkError);
       return _RefreshResult.networkError;
     } finally {

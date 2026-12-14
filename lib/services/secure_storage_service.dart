@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -234,11 +234,11 @@ class SecureStorageService {
   }
 
   /// Проверяет, является ли текущий токен резидентским (жильца).
-  /// JWT sub='resident:<id>' — жилец, sub=<number> — сотрудник.
+  /// Жильцу соответствует `sub='resident:<id>'`, сотруднику — `sub=<number>`.
   Future<bool> isResidentToken() async {
     final token = await getAccessToken();
     if (token == null) {
-      print('ℹ️ [Storage] isResidentToken: no token');
+      if (kDebugMode) debugPrint('ℹ️ [Storage] isResidentToken: no token');
       return false;
     }
     try {
@@ -253,10 +253,10 @@ class SecureStorageService {
       final json = jsonDecode(decoded) as Map<String, dynamic>;
       final sub = json['sub'];
       final isResident = sub != null && sub.toString().startsWith('resident:');
-      print('ℹ️ [Storage] isResidentToken: sub=$sub (${sub.runtimeType}), isResident=$isResident');
+      if (kDebugMode) debugPrint('ℹ️ [Storage] isResidentToken: sub=$sub (${sub.runtimeType}), isResident=$isResident');
       return isResident;
     } catch (e) {
-      print('⚠️ [Storage] isResidentToken error: $e');
+      if (kDebugMode) debugPrint('⚠️ [Storage] isResidentToken error: $e');
       return false;
     }
   }

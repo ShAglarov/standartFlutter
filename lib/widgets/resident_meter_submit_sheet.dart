@@ -172,17 +172,21 @@ class _ResidentMeterSubmitSheetState
     final orange = AppTheme.orange(context);
     final red = AppTheme.red(context);
     final unit = _resource.shortUnit;
+    final previous = _resource.previousReading(
+      DateTime.now(),
+      history: widget.meter.recentValues,
+    );
 
     final e1 = _eval(
       _t1Ctrl.text,
-      _resource.lastKnownT1,
+      previous.t1,
       _tariffCount > 1 ? 'Т1' : 'Показание',
     );
     final e2 = _tariffCount >= 2
-        ? _eval(_t2Ctrl.text, _resource.lastKnownT2, 'Т2')
+        ? _eval(_t2Ctrl.text, previous.t2, 'Т2')
         : (parsed: null, delta: null, error: null, empty: false);
     final e3 = _tariffCount >= 3
-        ? _eval(_t3Ctrl.text, _resource.lastKnownT3, 'Т3')
+        ? _eval(_t3Ctrl.text, previous.t3, 'Т3')
         : (parsed: null, delta: null, error: null, empty: false);
 
     final errors = <String>[
@@ -323,14 +327,14 @@ class _ResidentMeterSubmitSheetState
 
             const SizedBox(height: 12),
 
-            if (_resource.lastKnownT1 != null)
+            if (previous.t1 != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Text(
-                  'Предыдущее (${ResidentMeterUiHelper.formatDateRu(_resource.lastKnownDate)}): '
-                  '${ResidentMeterUiHelper.displayNumber(_resource.lastKnownT1)}'
-                  '${_tariffCount >= 2 && _resource.lastKnownT2 != null ? ' · Т2 ${ResidentMeterUiHelper.displayNumber(_resource.lastKnownT2)}' : ''}'
-                  '${_tariffCount >= 3 && _resource.lastKnownT3 != null ? ' · Т3 ${ResidentMeterUiHelper.displayNumber(_resource.lastKnownT3)}' : ''}'
+                  'Предыдущее (${ResidentMeterUiHelper.formatDateRu(previous.date)}): '
+                  '${ResidentMeterUiHelper.displayNumber(previous.t1)}'
+                  '${_tariffCount >= 2 && previous.t2 != null ? ' · Т2 ${ResidentMeterUiHelper.displayNumber(previous.t2)}' : ''}'
+                  '${_tariffCount >= 3 && previous.t3 != null ? ' · Т3 ${ResidentMeterUiHelper.displayNumber(previous.t3)}' : ''}'
                   ' $unit',
                   style: const TextStyle(
                     fontSize: 13.5,

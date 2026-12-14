@@ -46,7 +46,7 @@ class _IncidentListScreenState extends ConsumerState<IncidentListScreen> {
     ref.watch(incidentScheduleManagerProvider);
 
     // 1. Listen for global refresh events from WebSocket (safely now that we're on AsyncValue)
-    ref.listen(globalRefreshEventProvider, (_, __) {
+    ref.listen(globalRefreshEventProvider, (_, _) {
       ref.invalidate(allIncidentsProvider);
     });
 

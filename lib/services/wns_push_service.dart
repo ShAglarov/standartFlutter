@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,16 +27,16 @@ class WnsPushService {
     if (!AppPlatform.isWindows) return;
 
     try {
-      print('🪟 [WnsPush] Requesting WNS channel URI...');
+      if (kDebugMode) debugPrint('🪟 [WnsPush] Requesting WNS channel URI...');
       final String? channelUri =
           await _channel.invokeMethod<String>('getWnsChannelUri');
 
       if (channelUri == null || channelUri.isEmpty) {
-        print('⚠️ [WnsPush] Channel URI is empty, skipping registration');
+        if (kDebugMode) debugPrint('⚠️ [WnsPush] Channel URI is empty, skipping registration');
         return;
       }
 
-      print('✅ [WnsPush] Got channel URI (${channelUri.length} chars)');
+      if (kDebugMode) debugPrint('✅ [WnsPush] Got channel URI (${channelUri.length} chars)');
 
       final deviceId = await _deviceIdService.getDeviceId();
 
@@ -50,13 +51,13 @@ class WnsPushService {
         },
       );
 
-      print('✅ [WnsPush] Channel URI registered with backend');
+      if (kDebugMode) debugPrint('✅ [WnsPush] Channel URI registered with backend');
     } on PlatformException catch (e) {
-      print('❌ [WnsPush] Platform error: ${e.code} - ${e.message}');
+      if (kDebugMode) debugPrint('❌ [WnsPush] Platform error: ${e.code} - ${e.message}');
     } on DioException catch (e) {
-      print('❌ [WnsPush] API error: ${e.response?.statusCode} - ${e.message}');
+      if (kDebugMode) debugPrint('❌ [WnsPush] API error: ${e.response?.statusCode} - ${e.message}');
     } catch (e) {
-      print('❌ [WnsPush] Unexpected error: $e');
+      if (kDebugMode) debugPrint('❌ [WnsPush] Unexpected error: $e');
     }
   }
 }

@@ -1,5 +1,6 @@
 /// Models for Action Logs (журнал действий).
 /// Matches the backend response from /api/v1/action-logs/
+library;
 
 class ActionLogEntry {
   final int id;

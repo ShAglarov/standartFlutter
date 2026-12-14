@@ -194,6 +194,8 @@ class ResidentMeterResource {
   final String? baseValueT3;
   final String? baseReadingDate;
   final ResidentMeterValue? latestValue;
+  final ResidentMeterValue? previousValue;
+  final String? previousForPeriod;
 
   const ResidentMeterResource({
     required this.id,
@@ -206,18 +208,22 @@ class ResidentMeterResource {
     this.baseValueT3,
     this.baseReadingDate,
     this.latestValue,
+    this.previousValue,
+    this.previousForPeriod,
   });
 
   factory ResidentMeterResource.fromJson(Map<String, dynamic> json) {
     final res = _asStr(json['resource']) ?? 'cold_water';
     final latestRaw = json['latest_value'];
+    final previousRaw = json['previous_value'];
+    final unitCode = _asStr(json['effective_unit_code']) ?? _asStr(json['unit_code']);
     return ResidentMeterResource(
       id: _asInt(json['id']) ?? 0,
       resource: res,
       resourceLabel: _asStr(json['resource_label']) ??
           ResidentMeterUiHelper.resourceLabel(res),
       effectiveUnitLabel: _asStr(json['effective_unit_label']) ??
-          ResidentMeterUiHelper.defaultUnit(res),
+          (unitCode == '112' ? 'л' : ResidentMeterUiHelper.defaultUnit(res)),
       isPrimary: _asBool(json['is_primary']),
       baseValueT1: _asStr(json['base_value_t1']),
       baseValueT2: _asStr(json['base_value_t2']),
@@ -226,6 +232,57 @@ class ResidentMeterResource {
       latestValue: latestRaw is Map<String, dynamic>
           ? ResidentMeterValue.fromJson(latestRaw)
           : null,
+      previousValue: previousRaw is Map<String, dynamic>
+          ? ResidentMeterValue.fromJson(previousRaw)
+          : null,
+      previousForPeriod: _asStr(json['previous_for_period']),
+    );
+  }
+
+  /// При исправлении текущего месяца расход считается от предыдущего
+  /// периода. Пустой ответ сервера тоже значим — это первое показание.
+  ({String? date, String? t1, String? t2, String? t3}) previousReading(
+    DateTime date, {
+    Iterable<ResidentMeterValue> history = const [],
+  }) {
+    final period = DateTime(date.year, date.month);
+    final serverPeriod = DateTime.tryParse(previousForPeriod ?? '');
+    final useServer = serverPeriod == period;
+    ResidentMeterValue? value;
+    if (useServer) {
+      value = previousValue;
+    } else {
+      // История приходит по убыванию периода, даты и ID. Внутри
+      // одного месяца контрольное приоритетнее текущего.
+      const priority = ['base', 'verification', 'current', 'control'];
+      DateTime? bestMonth;
+      ResidentMeterValue? sameMonthBase;
+      for (final v in [?latestValue, ...history]) {
+        if (v.meterResourceId != id) continue;
+        final d = DateTime.tryParse(v.period ?? v.readingDate ?? '');
+        if (d == null) continue;
+        final month = DateTime(d.year, d.month);
+        if (month == period && v.readingType == 'base') sameMonthBase ??= v;
+        if (!month.isBefore(period)) continue;
+        if (bestMonth == null ||
+            month.isAfter(bestMonth) ||
+            (month == bestMonth &&
+                priority.indexOf(v.readingType) >
+                    priority.indexOf(value!.readingType))) {
+          value = v;
+          bestMonth = month;
+        }
+      }
+      value ??= sameMonthBase;
+    }
+    final base = DateTime.tryParse(baseReadingDate ?? '');
+    final useBase = !useServer && value == null &&
+        (base == null || !DateTime(base.year, base.month).isAfter(period));
+    return (
+      date: useBase ? baseReadingDate : value?.readingDate,
+      t1: useBase ? baseValueT1 : value?.valueT1,
+      t2: useBase ? baseValueT2 : value?.valueT2,
+      t3: useBase ? baseValueT3 : value?.valueT3,
     );
   }
 

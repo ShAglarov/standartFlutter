@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'base_api_service.dart';
@@ -26,7 +27,7 @@ class AuthService {
     await _storage.deleteRefreshToken();
 
     try {
-      print('🚀 [AuthService] Attempting login to: ${AppConstants.baseUrl}${AppConstants.login}');
+      if (kDebugMode) debugPrint('🚀 [AuthService] Attempting login to: ${AppConstants.baseUrl}${AppConstants.login}');
       final response = await _dio.post(
         AppConstants.login,
         data: {
@@ -38,7 +39,7 @@ class AuthService {
         ),
       );
 
-      print('✅ [AuthService] Login successful for: $username');
+      if (kDebugMode) debugPrint('✅ [AuthService] Login successful for: $username');
       final loginResponse = APILoginResponse.fromJson(response.data);
       
       await _storage.saveAccessToken(loginResponse.accessToken);
@@ -51,14 +52,14 @@ class AuthService {
       
       return loginResponse;
     } on DioException catch (e) {
-      print('❌ [AuthService] Login failed: ${e.message}');
+      if (kDebugMode) debugPrint('❌ [AuthService] Login failed: ${e.message}');
       if (e.response != null) {
-        print('    Status: ${e.response?.statusCode}');
-        print('    Data: ${e.response?.data}');
+        if (kDebugMode) debugPrint('    Status: ${e.response?.statusCode}');
+        if (kDebugMode) debugPrint('    Data: ${e.response?.data}');
       }
       rethrow;
     } catch (e) {
-      print('❌ [AuthService] Unexpected login error: $e');
+      if (kDebugMode) debugPrint('❌ [AuthService] Unexpected login error: $e');
       rethrow;
     }
   }
@@ -111,11 +112,9 @@ class AuthService {
         ...deviceInfo.toJson(),
       });
       
-      print('📋 [AuthService] Session event "$event" sent '
-          '(lat: ${position?.latitude ?? "null"}, '
-          'lon: ${position?.longitude ?? "null"})');
+      if (kDebugMode) debugPrint('📋 [AuthService] Session event "$event" sent');
     } catch (e) {
-      print('⚠️ [AuthService] Session event "$event" failed: $e');
+      if (kDebugMode) debugPrint('⚠️ [AuthService] Session event "$event" failed: $e');
       // Best-effort: не прокидываем ошибку — login/logout не должен блокироваться
     }
   }

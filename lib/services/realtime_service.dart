@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math; // ADDED: for jitter
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../utils/constants.dart';
@@ -239,7 +239,7 @@ class RealtimeService {
       final decoded = jsonDecode(data as String);
       
       if (decoded is Map<String, dynamic>) {
-        print('🚀 [WS] MESSAGE RECEIVED: $decoded');
+        if (kDebugMode) debugPrint('🚀 [WS] MESSAGE RECEIVED: $decoded');
         
         // КРИТИЧНО: Обработка принудительного выхода (деактивация/блокировка)
         if (decoded['type'] == 'force_logout') {
@@ -388,7 +388,7 @@ class RealtimeService {
       pongData['device_model'] = deviceInfo.deviceModel;
       pongData['device_model_id'] = deviceInfo.deviceModelId;
     } catch (e) {
-      print('⚠️ [Pong] getDeviceInfo FAILED: $e');
+      if (kDebugMode) debugPrint('⚠️ [Pong] getDeviceInfo FAILED: $e');
       // Отправляем pong без device info — но хотя бы не теряем pong
     }
 
@@ -400,14 +400,14 @@ class RealtimeService {
         pongData['longitude'] = position.longitude;
       }
     } catch (e) {
-      print('⚠️ [Pong] GPS FAILED (non-critical): $e');
+      if (kDebugMode) debugPrint('⚠️ [Pong] GPS FAILED (non-critical): $e');
     }
 
     // 3. Отправляем
     try {
       _channel?.sink.add(jsonEncode(pongData));
     } catch (e) {
-      print('⚠️ [Pong] WebSocket send FAILED: $e');
+      if (kDebugMode) debugPrint('⚠️ [Pong] WebSocket send FAILED: $e');
     }
   }
 
@@ -458,7 +458,7 @@ class RealtimeService {
         ),
       );
     } catch (e) {
-      print('⚠️ [GPS] _doGetPosition error: $e');
+      if (kDebugMode) debugPrint('⚠️ [GPS] _doGetPosition error: $e');
       return null;
     }
   }
