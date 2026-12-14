@@ -23,9 +23,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.41.2'
 
       - name: Get dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Run build_runner
         run: dart run build_runner build --delete-conflicting-outputs
@@ -53,9 +54,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.41.2'
 
       - name: Get dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Run build_runner
         run: dart run build_runner build --delete-conflicting-outputs
@@ -79,8 +81,6 @@ jobs:
   # ─────────────────────────────────────────────
   release:
     name: Create Release
-    # Запускается даже если одна из сборок упала
-    if: always()
     needs: [build-android, build-windows]
     runs-on: ubuntu-latest
     permissions:
@@ -99,6 +99,7 @@ jobs:
         with:
           name: "Release ${{ github.ref_name }}"
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             standartFlutter-${{ github.ref_name }}.apk
             standartFlutter-${{ github.ref_name }}-windows.zip
