@@ -20,7 +20,7 @@ import 'printer_selector_bar.dart';
 /// и кроссплатформенная печать чека/квитанции — полный паритет с кассой
 /// `CashierReceiptDialog` в `teploservice_flutter`:
 /// - 5 стандартов оформления (`Подробный`, `Компактный`, `ЕПД 43/пр`, `ПД-4`, `54-ФЗ`) + выбор по умолчанию;
-/// - 7 шаблонов экономии бумаги (`1/4 А4`, `1/2 А4`, `2 копии 1/2`, `2 копии А4`, `Полный А4`, `80 мм`, `58 мм`);
+/// - 8 шаблонов экономии бумаги (`1/8 А4`, `1/4 А4`, `1/2 А4`, `2 копии 1/2`, `2 копии А4`, `Полный А4`, `80 мм`, `58 мм`);
 /// - интерактивный выбор сектора на листе А4 (`1–4` / `1–2`) + автосдвиг сектора + линии отреза;
 /// - единый блок «Период оплаты» (помесячно, `авансом`, `ост.`, `по реестру`, `доплата, учтён аванс ...`);
 /// - векторный CP1251 QR (ГОСТ Р 56042-2014);
@@ -635,6 +635,7 @@ class _ResidentReceiptDialogState
                             const SizedBox(height: 8),
                             _buildPartialOperationHint(context, d),
                             _buildMobileReadableReceiptSheet(context, d),
+                            _chargeDetails(d),
                             const SizedBox(height: 10),
                             InkWell(
                               onTap: () => setState(() => _mobileTab = 1),
@@ -975,8 +976,13 @@ class _ResidentReceiptDialogState
               else
                 const Divider(height: 18, color: Color(0xFFD9DEE7)),
 
+              if (isEpdStyle && svcs.any((s) => s.readings.isNotEmpty)) ...[
+                sectionBar('Раздел 2. Показания приборов учёта'),
+                for (final s in svcs)
+                  if (s.readings.isNotEmpty) Text(s.readings),
+              ],
               if (isEpdStyle)
-                sectionBar('Раздел 2. Расчёт размера платы по услугам'),
+                sectionBar('Раздел 3. Расчёт размера платы по услугам'),
 
               // Услуги (адаптивно по выбранному стандарту)
               if (isCompactStyle) ...[
@@ -1082,7 +1088,9 @@ class _ResidentReceiptDialogState
                               ? 'ИТОГО ОПЛАЧЕНО:'
                               : (d.totalDebt >= 0.005
                                   ? 'ИТОГО К ОПЛАТЕ:'
-                                  : 'ЗАДОЛЖЕННОСТИ НЕТ:')),
+                                  : d.overpayment >= 0.005
+                                      ? 'ПЕРЕПЛАТА:'
+                                      : 'ЗАДОЛЖЕННОСТИ НЕТ:')),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1096,7 +1104,7 @@ class _ResidentReceiptDialogState
                     formatRub(
                       hasPayment
                           ? d.totalPaid
-                          : (d.totalDebt >= 0.005 ? d.totalDebt : 0.0),
+                          : (d.totalDebt >= 0.005 ? d.totalDebt : d.overpayment),
                     ),
                     style: TextStyle(
                       fontSize: 16,
@@ -1166,7 +1174,7 @@ class _ResidentReceiptDialogState
                 const SizedBox(height: 10),
                 if (isEpdStyle)
                   sectionBar(
-                    'Раздел 3. Период оплаты, аванс и справочные сведения',
+                    'Раздел 4. Период оплаты, аванс и справочные сведения',
                   ),
                 () {
                   final ppd = d.effectivePaymentPeriodDisplay!;
@@ -1559,6 +1567,34 @@ class _ResidentReceiptDialogState
     );
   }
 
+  Widget _chargeDetails(ReceiptDataModel d) {
+    final lines = d.visibleServices.where((s) => s.breakdown != null);
+    if (lines.isEmpty) return const SizedBox.shrink();
+    return IosGlassCard(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: ExpansionTile(
+        key: const Key('receipt_charge_details'),
+        tilePadding: EdgeInsets.zero,
+        leading: const Icon(Icons.calculate_outlined),
+        title: const Text('Как рассчитана плата'),
+        childrenPadding: const EdgeInsets.only(bottom: 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final service in lines) ...[
+            const Divider(),
+            Text(service.label, style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (service.readings.isNotEmpty) Text(service.readings),
+            if (service.summary.isNotEmpty) Text(service.summary),
+            if (service.formula.isNotEmpty) SelectableText(service.formula),
+            if (service.recalc.abs() >= 0.005)
+              Text('Перерасчёт ${formatRub(service.recalc, showSign: true)}'),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildControlsColumn(BuildContext context) {
     final d = _data;
     final accent = AppTheme.accent(context);
@@ -1569,6 +1605,7 @@ class _ResidentReceiptDialogState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildPartialOperationHint(context, d),
+        _chargeDetails(d),
         // ── Блок оплаченных месяцев, переплаты и итогового сальдо ──
         Container(
           key: const Key('receipt_breakdown_card'),
@@ -1589,7 +1626,9 @@ class _ResidentReceiptDialogState
                           ? 'Оплачено: ${formatRub(d.totalPaid)}'
                           : (d.totalDebt >= 0.005
                               ? 'К оплате: ${formatRub(d.totalDebt)}'
-                              : 'Оплачено: ${formatRub(d.totalPaid)}'),
+                              : d.overpayment >= 0.005
+                                  ? 'Переплата: ${formatRub(d.overpayment)}'
+                                  : 'Долга нет'),
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
@@ -1906,7 +1945,7 @@ class _ResidentReceiptDialogState
         ),
         const SizedBox(height: 12),
 
-        // ── Выбор формата / шаблона (7 вариантов) ──
+        // ── Выбор формата / шаблона (8 вариантов) ──
         const Text(
           'Формат печати (экономия бумаги)',
           style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
@@ -1968,9 +2007,7 @@ class _ResidentReceiptDialogState
               style: TextStyle(fontSize: 12.5),
             ),
             subtitle: Text(
-              _prefs.receiptLayout.maxSectors == 4
-                  ? 'После печати переключится 1 → 2 → 3 → 4 → 1'
-                  : 'После печати переключится 1 → 2 → 1',
+              'После последнего сектора печать продолжится с первого',
               style: const TextStyle(fontSize: 11),
             ),
             value: _prefs.autoAdvanceSector,
@@ -2013,7 +2050,7 @@ class _ResidentReceiptDialogState
 
   Widget _buildSectorSelectorGrid(BuildContext context, Color accent) {
     final maxS = _prefs.receiptLayout.maxSectors;
-    if (maxS == 4) {
+    if (maxS >= 4) {
       return SizedBox(
         width: 150,
         child: GridView.count(
@@ -2024,7 +2061,7 @@ class _ResidentReceiptDialogState
           crossAxisSpacing: 6,
           childAspectRatio: 1.3,
           children: [
-            for (var s = 1; s <= 4; s++) _sectorTile(s, 'Сектор $s', accent),
+            for (var s = 1; s <= maxS; s++) _sectorTile(s, 'Сектор $s', accent),
           ],
         ),
       );
@@ -2091,46 +2128,29 @@ class _ResidentReceiptDialogState
     final sector = _prefs.receiptSector.clamp(1, layout.maxSectors);
     final cut = _prefs.cutLines;
 
-    if (layout == ReceiptPrintLayout.a4Quarter) {
+    if (layout == ReceiptPrintLayout.a4Quarter || layout == ReceiptPrintLayout.a4Eighth) {
+      final rows = layout.maxSectors ~/ 2;
+      Widget cell(int index) {
+        if (sector != index) return _emptySectorPlaceholder(index);
+        final card = _miniReceiptCard(d, compact: true);
+        return rows == 2 ? card : FittedBox(child: SizedBox(width: 340, height: 480, child: card));
+      }
       return Padding(
         padding: const EdgeInsets.all(6),
         child: Column(
           children: [
-            Expanded(
-              child: Row(
-                children: [
-                  Expanded(
-                    child: sector == 1
-                        ? _miniReceiptCard(d, compact: true)
-                        : _emptySectorPlaceholder(1),
-                  ),
-                  if (cut) const DashedCutLine(axis: Axis.vertical),
-                  Expanded(
-                    child: sector == 2
-                        ? _miniReceiptCard(d, compact: true)
-                        : _emptySectorPlaceholder(2),
-                  ),
-                ],
+            for (var row = 0; row < rows; row++) ...[
+              if (row > 0 && cut) const DashedCutLine(axis: Axis.horizontal),
+              Expanded(
+                child: Row(
+                  children: [
+                    Expanded(child: cell(row * 2 + 1)),
+                    if (cut) const DashedCutLine(axis: Axis.vertical),
+                    Expanded(child: cell(row * 2 + 2)),
+                  ],
+                ),
               ),
-            ),
-            if (cut) const DashedCutLine(axis: Axis.horizontal),
-            Expanded(
-              child: Row(
-                children: [
-                  Expanded(
-                    child: sector == 3
-                        ? _miniReceiptCard(d, compact: true)
-                        : _emptySectorPlaceholder(3),
-                  ),
-                  if (cut) const DashedCutLine(axis: Axis.vertical),
-                  Expanded(
-                    child: sector == 4
-                        ? _miniReceiptCard(d, compact: true)
-                        : _emptySectorPlaceholder(4),
-                  ),
-                ],
-              ),
-            ),
+            ],
           ],
         ),
       );
@@ -2958,9 +2978,9 @@ class _ResidentReceiptDialogState
                           ),
                         ),
                       ),
-                    secBar('Раздел 2. Расчёт платы по услугам'),
+                    secBar('Раздел 3. Расчёт платы по услугам'),
                     _miniServicesTable(d, compact: compact, numbered: true),
-                    secBar('Раздел 3. Период оплаты и справочные сведения'),
+                    secBar('Раздел 4. Период оплаты и справочные сведения'),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -3562,9 +3582,15 @@ class _ResidentReceiptDialogState
               ),
             ),
             const SizedBox(width: 3),
-            Text(
-              formatRub(m.amount),
-              style: TextStyle(fontSize: rowFs, fontWeight: FontWeight.w700),
+            Flexible(
+              flex: 2,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  formatRub(m.amount),
+                  style: TextStyle(fontSize: rowFs, fontWeight: FontWeight.w700),
+                ),
+              ),
             ),
           ],
         );

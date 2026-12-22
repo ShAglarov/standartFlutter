@@ -38,11 +38,12 @@ class _ResidentDebtScreenState extends ConsumerState<ResidentDebtScreen> {
       final data =
           await ref.read(residentAuthServiceProvider).getMyReceipt(docId);
       if (!mounted) return;
+      setState(() => _busy = false);
       await ReceiptView.show(context, receiptData: data);
     } catch (e) {
       _toast('Не удалось получить чек: $e');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && _busy) setState(() => _busy = false);
     }
   }
 

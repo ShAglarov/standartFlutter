@@ -12,13 +12,21 @@ import '../utils/safe_filename.dart';
 import '../utils/web_print.dart';
 import 'file_export_helper.dart';
 
-/// 7 компактных и рулонных шаблонов печати чеков.
+/// 8 компактных и рулонных шаблонов печати чеков.
 enum ReceiptPrintLayout {
   a4Quarter(
     code: 'a4_quarter',
     label: '1/4 А4',
     subtitle: '97×138 мм · выбор сектора 1–4',
     maxSectors: 4,
+    supportsCutLines: true,
+    isThermal: false,
+  ),
+  a4Eighth(
+    code: 'a4_eighth',
+    label: '1/8 А4',
+    subtitle: '99×71 мм · выбор сектора 1–8',
+    maxSectors: 8,
     supportsCutLines: true,
     isThermal: false,
   ),

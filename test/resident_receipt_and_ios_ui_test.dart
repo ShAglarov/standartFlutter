@@ -216,8 +216,57 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  group('Unified resident receipt model & PDF (all 7 layouts × 5 styles)', () {
-    test('ReceiptPdfGenerator собирает PDF для всех 7 шаблонов, секторов и 5 стандартов с Roboto-Regular/Bold', () async {
+  for (final width in [390.0, 1200.0]) {
+    testWidgets('Показания с нулевым расходом доступны при ширине $width', (tester) async {
+      tester.view.physicalSize = Size(width, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      const payload = {
+        'doc_id': 15,
+        'period_date': '2026-07-01',
+        'services': [
+          {
+            'key': 'hot_water',
+            'label': 'ГВС',
+            'charged': 0,
+            'breakdown': {
+              'amount': '0.00',
+              'summary': 'ИПУ (2) · 0 м³ × 55 ₽',
+              'reading_summary': 'ИПУ №012 · 123,0000001 → 123,0000001 м³',
+              'formula': '0 × 55 = 0 ₽',
+            },
+          },
+        ],
+      };
+      final model = ReceiptDataModel.fromJson(payload);
+      expect(model.hasRenderableData, isTrue);
+      expect(model.visibleServices.single.readings, contains('123,0000001'));
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => ReceiptView.show(context, receiptData: payload),
+              child: const Text('Показать'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('Показать'));
+      await tester.pumpAndSettle();
+      final details = find.text('Как рассчитана плата');
+      await tester.ensureVisible(details);
+      await tester.pumpAndSettle();
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(find.text('0 × 55 = 0 ₽'), findsOneWidget);
+      expect(find.textContaining('123,0000001'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  group('Unified resident receipt model & PDF (all 8 layouts × 5 styles)', () {
+    test('ReceiptPdfGenerator собирает PDF для всех 8 шаблонов, секторов и 5 стандартов с Roboto-Regular/Bold', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       final regBytes = File('assets/fonts/Roboto-Regular.ttf').readAsBytesSync();
       final boldBytes = File('assets/fonts/Roboto-Bold.ttf').readAsBytesSync();

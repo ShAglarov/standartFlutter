@@ -522,6 +522,11 @@ class BalanceAfterPayment {
 class ReceiptServiceLine {
   final String key;
   final String label;
+  final Map<String, dynamic>? breakdown;
+
+  String get summary => breakdown?['summary']?.toString() ?? '';
+  String get formula => breakdown?['formula']?.toString() ?? '';
+  String get readings => breakdown?['reading_summary']?.toString() ?? '';
   final double debtStart;
   final double charged;
   final double recalc;
@@ -531,6 +536,7 @@ class ReceiptServiceLine {
   const ReceiptServiceLine({
     required this.key,
     required this.label,
+    this.breakdown,
     this.debtStart = 0.0,
     required this.charged,
     this.recalc = 0.0,
@@ -540,6 +546,9 @@ class ReceiptServiceLine {
 
   factory ReceiptServiceLine.fromJson(Map<String, dynamic> j) =>
       ReceiptServiceLine(
+        breakdown: j['breakdown'] is Map
+            ? Map<String, dynamic>.from(j['breakdown'] as Map)
+            : null,
         key: (j['key'] ?? '').toString(),
         label: (j['label'] ?? j['key'] ?? '').toString(),
         debtStart: _toDouble(j['debt_start']),
@@ -923,7 +932,8 @@ class ReceiptDataModel {
   bool get hasPayment => totalPaid >= 0.005;
 
   bool get hasRenderableData =>
-      totalPaid >= 0.005 || totalDebt >= 0.005 || overpayment >= 0.005;
+      totalPaid >= 0.005 || totalDebt >= 0.005 || overpayment >= 0.005 ||
+      services.any((s) => s.breakdown != null);
 
   List<ReceiptServiceLine> get visibleServices {
     if (receiptScope == 'operation' && hasPayment) {
@@ -932,6 +942,7 @@ class ReceiptDataModel {
     }
     final nonZero = services
         .where((s) =>
+            s.breakdown != null ||
             s.debtStart.abs() >= 0.005 ||
             s.charged.abs() >= 0.005 ||
             s.recalc.abs() >= 0.005 ||

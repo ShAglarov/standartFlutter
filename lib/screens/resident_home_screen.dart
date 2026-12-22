@@ -866,6 +866,8 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
                         final details = [
                           if (row.charged >= 0.01)
                             'Начисл.: ${formatRub(row.charged)}',
+                          if (row.recalc.abs() >= 0.01)
+                            'Перерасчёт: ${formatRub(row.recalc)}',
                           if (row.paid >= 0.01) 'Оплач.: ${formatRub(row.paid)}',
                         ].join(' · ');
 

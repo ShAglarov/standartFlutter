@@ -409,12 +409,14 @@ class _ResidentMeterSubmitSheetState
                   children: [
                     Icon(Icons.trending_up_rounded, color: green, size: 18),
                     const SizedBox(width: 8),
-                    Text(
-                      'Расход за период: ${totalDelta.toDisplayString()} $unit',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: green,
+                    Expanded(
+                      child: Text(
+                        'Расход за период: ${totalDelta.toDisplayString()} $unit',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: green,
+                        ),
                       ),
                     ),
                   ],

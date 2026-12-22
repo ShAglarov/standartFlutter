@@ -165,6 +165,7 @@ class DebtPeriod {
   final int? docId;
   final String periodLabel;
   final double charged;
+  final double recalc;
   final double paid;
   final double balance;
   final bool isDebt;
@@ -174,6 +175,7 @@ class DebtPeriod {
     this.docId,
     required this.periodLabel,
     required this.charged,
+    this.recalc = 0,
     required this.paid,
     required this.balance,
     required this.isDebt,
@@ -184,6 +186,7 @@ class DebtPeriod {
         docId: json['doc_id'] as int?,
         periodLabel: json['period_label']?.toString() ?? '',
         charged: (json['charged'] as num?)?.toDouble() ?? 0,
+        recalc: (json['recalc'] as num?)?.toDouble() ?? 0,
         paid: (json['paid'] as num?)?.toDouble() ?? 0,
         balance: (json['balance'] as num?)?.toDouble() ?? 0,
         isDebt: json['is_debt'] as bool? ?? false,

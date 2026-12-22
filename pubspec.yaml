@@ -55,6 +55,7 @@ dependencies:
   # «Сохранить как», на телефоне уходит в share sheet, на Web скачивается Blob.
   file_picker: ^11.0.3
   web: ^1.1.1
+  universal_io: ^2.3.1
 
 dev_dependencies:
   flutter_test:
