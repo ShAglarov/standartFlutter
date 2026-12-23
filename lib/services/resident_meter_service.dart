@@ -1,6 +1,7 @@
 /// HTTP-сервис приборов учёта для кабинета жильца (`/residents/me/meters*`).
 library;
 
+import '../services/request_trace.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,6 +10,8 @@ import '../utils/constants.dart';
 import 'base_api_service.dart';
 
 String extractResidentMeterError(Object error) {
+  final reference = serverErrorWithReference(error);
+  if (reference != null) return reference;
   if (error is DioException) {
     final data = error.response?.data;
     if (data is Map) {

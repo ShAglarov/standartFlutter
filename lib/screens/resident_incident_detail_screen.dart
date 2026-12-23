@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../services/request_trace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -100,7 +101,7 @@ class _ResidentIncidentDetailScreenState
     } catch (e) {
       if (!silent && mounted) {
         setState(() {
-          _error = e.toString();
+          _error = serverErrorWithReference(e) ?? e.toString();
           _isLoading = false;
         });
       }

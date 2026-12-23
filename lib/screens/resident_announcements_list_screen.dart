@@ -1,3 +1,4 @@
+import '../services/request_trace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,7 +47,7 @@ class _ResidentAnnouncementsListScreenState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        _error = serverErrorWithReference(e) ?? '$e';
         _loading = false;
       });
     }

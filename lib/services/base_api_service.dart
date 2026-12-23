@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'request_trace.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:dio/dio.dart';
@@ -26,6 +27,7 @@ final dioProvider = Provider<Dio>((ref) {
   final eventService = ref.watch(eventServiceProvider);
   final deviceIdService = ref.watch(deviceIdServiceProvider);
   
+  dio.interceptors.add(RequestTraceInterceptor());
   dio.interceptors.add(
     AuthInterceptor(storageService, eventService, deviceIdService, currentBaseUrl),
   );

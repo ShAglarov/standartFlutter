@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../services/request_trace.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -106,6 +107,8 @@ class _ResidentAccountProfileScreenState
   }
 
   String _errMsg(Object e) {
+    final reference = serverErrorWithReference(e);
+    if (reference != null) return reference;
     if (e is DioException) {
       final d = e.response?.data;
       if (d is Map && d['detail'] != null) return '${d['detail']}';

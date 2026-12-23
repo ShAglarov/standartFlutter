@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../services/request_trace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -660,7 +661,7 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
             icon: Icons.error_outline_rounded,
             iconColor: AppTheme.red(context),
             title: 'Не удалось загрузить данные',
-            subtitle: '$err',
+            subtitle: serverErrorWithReference(err) ?? '$err',
             action: FilledButton.icon(
               onPressed: _refreshAll,
               icon: const Icon(Icons.refresh_rounded, size: 18),
@@ -959,7 +960,7 @@ class _ResidentHomeScreenState extends ConsumerState<ResidentHomeScreen>
       setState(() => _openingReceipt = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Не удалось получить чек: $e'),
+          content: Text(serverErrorWithReference(e) ?? 'Не удалось получить чек: $e'),
           backgroundColor: AppTheme.red(context),
         ),
       );

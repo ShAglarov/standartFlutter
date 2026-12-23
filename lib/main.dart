@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'utils/app_theme.dart';
+import 'utils/image_cache_budget.dart';
 import 'utils/platform_info.dart';
 import 'providers/theme_provider.dart';
 import 'utils/constants.dart';
@@ -17,6 +18,7 @@ final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey = GlobalKey<Scaffol
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  configureImageCache(PaintingBinding.instance.imageCache);
   // SECURITY: в release проверка TLS обязательна, на Web — no-op.
   AppPlatform.initGlobalHttpOverrides();
 
@@ -73,7 +75,9 @@ class MyApp extends ConsumerWidget {
         ref.invalidate(residentIncidentsProvider);
       }
     });
-    final authState = ref.watch(authProvider);
+    final (status, loading) = ref.watch(
+      authProvider.select((state) => (state.status, state.isLoading)),
+    );
     final themeMode = ref.watch(themeModeProvider);
     final inviteToken = ref.watch(qrInviteTokenProvider);
 
@@ -94,12 +98,12 @@ class MyApp extends ConsumerWidget {
         Locale('en'),
       ],
       locale: const Locale('ru'),
-      home: _getHome(authState, inviteToken),
+      home: _getHome(status, loading, inviteToken),
     );
   }
 
-  Widget _getHome(AuthState authState, String? inviteToken) {
-    if (authState.isLoading && authState.status == AuthStatus.initial) {
+  Widget _getHome(AuthStatus status, bool loading, String? inviteToken) {
+    if (loading && status == AuthStatus.initial) {
       return Scaffold(
         backgroundColor: AppTheme.effectiveDarkBackground,
         body: const Center(
@@ -108,7 +112,7 @@ class MyApp extends ConsumerWidget {
       );
     }
 
-    if (authState.status == AuthStatus.authenticated) {
+    if (status == AuthStatus.authenticated) {
       // Через шлюз: при долге сначала красный экран, затем «Мой дом».
       return const ResidentGateScreen();
     }

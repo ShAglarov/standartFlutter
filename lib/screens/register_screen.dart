@@ -1,3 +1,4 @@
+import '../services/request_trace.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -291,6 +292,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   }
 
   String _formatError(Object e) {
+    final reference = serverErrorWithReference(e);
+    if (reference != null) return reference;
     if (e is DioException) {
       if (e.type == DioExceptionType.connectionTimeout ||
           e.type == DioExceptionType.receiveTimeout ||

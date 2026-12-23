@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import '../services/request_trace.dart';
 import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:dio/dio.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -233,7 +234,7 @@ class Auth extends _$Auth {
           } else if (statusCode == 429) {
             errorMessage = detail ?? 'Слишком много попыток входа. Попробуйте позже.';
           } else if (statusCode != null && statusCode >= 500) {
-            errorMessage = 'Ошибка сервера. Попробуйте позже.';
+            errorMessage = serverErrorWithReference(e) ?? 'Ошибка сервера. Попробуйте позже.';
           } else {
             errorMessage = detail ?? 'Ошибка: ${e.response?.statusMessage}';
           }

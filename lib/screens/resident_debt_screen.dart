@@ -1,3 +1,4 @@
+import '../services/request_trace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -41,7 +42,7 @@ class _ResidentDebtScreenState extends ConsumerState<ResidentDebtScreen> {
       setState(() => _busy = false);
       await ReceiptView.show(context, receiptData: data);
     } catch (e) {
-      _toast('Не удалось получить чек: $e');
+      _toast(serverErrorWithReference(e) ?? 'Не удалось получить чек: $e');
     } finally {
       if (mounted && _busy) setState(() => _busy = false);
     }
